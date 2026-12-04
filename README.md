@@ -128,8 +128,9 @@ Configuration comes from environment variables (see `backend/.env.example`). Sec
 
 ## Team
 
-- **Clarkson Bartalini**, Lead Developer & Co-founder. Marine biologist, full-stack developer, postgraduate student in ESG compliance in operations.
+- **Vivian Polli** ([@vivipolli](https://github.com/vivipolli)), Lead Developer who co-started W.A.T.A., developer and Hedera Africa Hackathon 2025 winner.
 - **Ramon Porto**, Project Coordinator & Co-founder. Environmental manager, master's student in water resources management and regulation.
+- **Clarkson Bartalini** ([@catitodev](https://github.com/catitodev)), Lead Developer for the continuity and RWA application of the project & Co-founder.
 
 Contact: [contato@datzit.com.br](mailto:contato@datzit.com.br)
 
