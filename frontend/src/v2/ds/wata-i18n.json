@@ -1,0 +1,222 @@
+{
+  "acao.entrar": {
+    "pt": "Entrar",
+    "en": "Sign in"
+  },
+  "acao.sair": {
+    "pt": "Sair",
+    "en": "Sign out"
+  },
+  "acao.criarContaProdutor": {
+    "pt": "Criar conta de produtor",
+    "en": "Create a producer account"
+  },
+  "acao.criarContaInvestidor": {
+    "pt": "Criar conta de investidor",
+    "en": "Create an investor account"
+  },
+  "acao.depositar": {
+    "pt": "Depositar com a carteira",
+    "en": "Deposit from wallet"
+  },
+  "acao.pedirReembolso": {
+    "pt": "Pedir reembolso do saldo livre",
+    "en": "Request refund of free balance"
+  },
+  "acao.assinarAprovacao": {
+    "pt": "Assinar aprovação na carteira",
+    "en": "Sign approval in wallet"
+  },
+  "acao.rejeitarPeriodo": {
+    "pt": "Rejeitar período",
+    "en": "Reject period"
+  },
+  "acao.abrirAuditoria": {
+    "pt": "Abrir documento de auditoria",
+    "en": "Open audit document"
+  },
+  "acao.verCalculo": {
+    "pt": "Ver como foi calculado",
+    "en": "See how it was calculated"
+  },
+  "acao.sacarPendente": {
+    "pt": "Sacar valor pendente",
+    "en": "Withdraw pending amount"
+  },
+  "acao.copiar": {
+    "pt": "Copiar",
+    "en": "Copy"
+  },
+  "acao.copiado": {
+    "pt": "Copiado",
+    "en": "Copied"
+  },
+  "acao.conectarCarteira": {
+    "pt": "Conectar carteira",
+    "en": "Connect wallet"
+  },
+  "acao.cancelar": {
+    "pt": "Cancelar",
+    "en": "Cancel"
+  },
+  "acao.tentarNovamente": {
+    "pt": "Tentar de novo",
+    "en": "Try again"
+  },
+  "acao.criarAcordo": {
+    "pt": "Criar acordo",
+    "en": "Create agreement"
+  },
+  "acao.salvar": {
+    "pt": "Salvar alterações",
+    "en": "Save changes"
+  },
+  "campo.email": {
+    "pt": "E-mail",
+    "en": "Email"
+  },
+  "campo.senha": {
+    "pt": "Senha",
+    "en": "Password"
+  },
+  "campo.estacao": {
+    "pt": "Estação de monitoramento",
+    "en": "Monitoring station"
+  },
+  "campo.limiar": {
+    "pt": "Limiar de score",
+    "en": "Score threshold"
+  },
+  "campo.valorPeriodo": {
+    "pt": "Valor por período",
+    "en": "Amount per period"
+  },
+  "campo.modo": {
+    "pt": "Modo de governança",
+    "en": "Governance mode"
+  },
+  "modo.auto": {
+    "pt": "Automático",
+    "en": "Automatic"
+  },
+  "modo.hibrido": {
+    "pt": "Híbrido, com aprovação",
+    "en": "Hybrid, with approval"
+  },
+  "estado.nenhum": {
+    "pt": "Sem envio",
+    "en": "No batch yet"
+  },
+  "estado.pendente": {
+    "pt": "Aguardando aprovação",
+    "en": "Awaiting approval"
+  },
+  "estado.revisao": {
+    "pt": "Em revisão",
+    "en": "Under review"
+  },
+  "estado.aprovado": {
+    "pt": "Aprovado",
+    "en": "Approved"
+  },
+  "estado.liberado": {
+    "pt": "Liberado",
+    "en": "Released"
+  },
+  "estado.rejeitado": {
+    "pt": "Rejeitado",
+    "en": "Rejected"
+  },
+  "estado.encerrado": {
+    "pt": "Encerrado sem pagamento",
+    "en": "Closed without payment"
+  },
+  "tx.enviada": {
+    "pt": "Enviada",
+    "en": "Submitted"
+  },
+  "tx.confirmada": {
+    "pt": "Confirmada",
+    "en": "Confirmed"
+  },
+  "tx.registrada": {
+    "pt": "Registrada",
+    "en": "Recorded"
+  },
+  "rede.testnet": {
+    "pt": "Hedera testnet",
+    "en": "Hedera testnet"
+  },
+  "rotulo.ilustrativo": {
+    "pt": "Dados ilustrativos",
+    "en": "Illustrative data"
+  },
+  "rotulo.exemplo": {
+    "pt": "Exemplo com dados fictícios",
+    "en": "Example with fictitious data"
+  },
+  "rotulo.planejado": {
+    "pt": "Planejado",
+    "en": "Planned"
+  },
+  "rotulo.emTestnet": {
+    "pt": "Em testnet",
+    "en": "On testnet"
+  },
+  "rotulo.aDefinir": {
+    "pt": "A definir",
+    "en": "To be set"
+  },
+  "aviso.periodoAprovado.titulo": {
+    "pt": "Período aprovado",
+    "en": "Period approved"
+  },
+  "aviso.periodoAprovado.texto": {
+    "pt": "O valor de 2 HBAR está reservado e pode ser liberado.",
+    "en": "The 2 HBAR for this period is reserved and ready to release."
+  },
+  "aviso.recusa.titulo": {
+    "pt": "A carteira recusou a transferência",
+    "en": "The wallet refused the transfer"
+  },
+  "aviso.recusa.texto": {
+    "pt": "O valor ficou reservado para saque. Nada foi perdido.",
+    "en": "The amount is held for withdrawal. Nothing was lost."
+  },
+  "modal.aprovar.titulo": {
+    "pt": "Aprovar o período de setembro?",
+    "en": "Approve the September period?"
+  },
+  "modal.aprovar.texto": {
+    "pt": "Sua carteira vai assinar a aprovação de 2 HBAR para o acordo 0. Depois de aprovado, qualquer conta pode liberar o pagamento.",
+    "en": "Your wallet will sign the approval of 2 HBAR for agreement 0. Once approved, any account can release the payment."
+  },
+  "vazio.medicoes.titulo": {
+    "pt": "Nenhuma medição neste período",
+    "en": "No readings in this period"
+  },
+  "vazio.medicoes.texto": {
+    "pt": "As medições aparecem aqui quando a planilha do INEA do período for importada.",
+    "en": "Readings show up here once the INEA spreadsheet for the period is imported."
+  },
+  "erro.campo.email": {
+    "pt": "Escreva o e-mail no formato nome@dominio.org",
+    "en": "Enter the email as name@domain.org"
+  },
+  "erro.rede.titulo": {
+    "pt": "Sem conexão com a rede Hedera",
+    "en": "Cannot reach the Hedera network"
+  },
+  "erro.rede.texto": {
+    "pt": "Nada foi enviado. Confira a conexão e tente de novo.",
+    "en": "Nothing was sent. Check your connection and try again."
+  },
+  "carregando": {
+    "pt": "Carregando medições",
+    "en": "Loading readings"
+  },
+  "carteira.conectada": {
+    "pt": "Carteira conectada",
+    "en": "Wallet connected"
+  }
+}

@@ -1,0 +1,240 @@
+/* W.A.T.A. app foundation: fonts (OFL, served locally from the brand manual), world background,
+ * glass material, typography and shell layout. Colors only from tokens.css. */
+
+@font-face { font-family: 'Archivo'; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+  src: url('../assets/fonts/archivo-latin-wdth-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Archivo'; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+  src: url('../assets/fonts/archivo-latin-ext-wdth-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url('../assets/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url('../assets/fonts/atkinson-hyperlegible-next-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2113, U+A720-A7FF; }
+@font-face { font-family: 'Atkinson Hyperlegible Next'; font-style: italic; font-display: swap; font-weight: 200 800;
+  src: url('../assets/fonts/atkinson-hyperlegible-next-latin-wght-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible Mono'; font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url('../assets/fonts/atkinson-hyperlegible-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2000-206F, U+2212; }
+@font-face { font-family: 'Atkinson Hyperlegible Mono'; font-style: normal; font-display: swap; font-weight: 200 800;
+  src: url('../assets/fonts/atkinson-hyperlegible-mono-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+1E00-1E9F; }
+
+/* Theme-specific material values that the tokens do not carry (designed per theme, not inverted). */
+:root, [data-tema="claro"] {
+  --vidro-aresta-alta: rgba(255,255,255,.95);
+  --vidro-aresta-lado: rgba(255,255,255,.6);
+  --vidro-aresta-baixa: rgba(2,60,93,.12);
+  --vidro-bisel: rgba(255,255,255,.35);
+  --vidro-caustica: rgba(255,255,255,.95);
+  --tinta-topo: 9%; --tinta-base: 7%; --luz-transmitida: 30%;
+  --vidro-bolhas: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cg fill='%23fff'%3E%3Ccircle cx='31' cy='42' r='.9' opacity='.9'/%3E%3Ccircle cx='147' cy='18' r='.6' opacity='.7'/%3E%3Ccircle cx='96' cy='121' r='1.1' opacity='.8'/%3E%3Ccircle cx='188' cy='96' r='.7' opacity='.6'/%3E%3Ccircle cx='62' cy='187' r='.8' opacity='.8'/%3E%3Ccircle cx='171' cy='173' r='.5' opacity='.7'/%3E%3Ccircle cx='12' cy='131' r='.6' opacity='.5'/%3E%3Ccircle cx='121' cy='66' r='.45' opacity='.6'/%3E%3Ccircle cx='208' cy='211' r='.8' opacity='.5'/%3E%3C/g%3E%3C/svg%3E");
+  --vidro-rim: linear-gradient(155deg, rgba(255,255,255,1) 0%, rgba(255,255,255,.35) 30%, rgba(178,227,254,.0) 55%, rgba(2,60,93,.16) 100%);
+  --vidro-especular: radial-gradient(closest-side, rgba(255,255,255,.9), rgba(255,255,255,0));
+  --vidro-forte: rgba(255,255,255,.80);
+  --mundo-a: #e6f4fd; --mundo-b: rgba(128,204,40,.08); --mundo-c: #f6fbfe; --mundo-d: rgba(0,173,239,.07);
+  --mundo-linhas: .085;
+  --sombra-contato: 0 1px 1px rgba(2,22,36,.05), 0 8px 22px -14px rgba(2,22,36,.28);
+  --nivel: var(--wata-agua-100);
+  --g-topo: var(--wata-agua-300); --g-base: var(--wata-agua-700);
+  --dica-fundo: #021624; --dica-texto: #f6fbfe;
+  --nevoa-fundo: rgba(2,22,36,.38);
+}
+[data-tema="escuro"] {
+  --vidro-aresta-alta: rgba(178,227,254,.42);
+  --vidro-aresta-lado: rgba(178,227,254,.22);
+  --vidro-aresta-baixa: rgba(0,0,0,.5);
+  --vidro-bisel: rgba(124,207,253,.07);
+  --vidro-caustica: rgba(190,234,255,.55);
+  --tinta-topo: 16%; --tinta-base: 10%; --luz-transmitida: 34%;
+  --vidro-bolhas: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cg fill='%23b2e3fe'%3E%3Ccircle cx='31' cy='42' r='.9' opacity='.55'/%3E%3Ccircle cx='147' cy='18' r='.6' opacity='.45'/%3E%3Ccircle cx='96' cy='121' r='1.1' opacity='.5'/%3E%3Ccircle cx='188' cy='96' r='.7' opacity='.4'/%3E%3Ccircle cx='62' cy='187' r='.8' opacity='.5'/%3E%3Ccircle cx='171' cy='173' r='.5' opacity='.45'/%3E%3Ccircle cx='12' cy='131' r='.6' opacity='.35'/%3E%3Ccircle cx='121' cy='66' r='.45' opacity='.4'/%3E%3Ccircle cx='208' cy='211' r='.8' opacity='.35'/%3E%3C/g%3E%3C/svg%3E");
+  --vidro-rim: linear-gradient(155deg, rgba(178,227,254,.55) 0%, rgba(124,207,253,.12) 32%, rgba(124,207,253,0) 58%, rgba(0,7,17,.6) 100%);
+  --vidro-especular: radial-gradient(closest-side, rgba(178,227,254,.22), rgba(178,227,254,0));
+  --vidro-forte: rgba(4,30,46,.86);
+  --mundo-a: #0b2236; --mundo-b: rgba(94,184,26,.07); --mundo-c: #030f1d; --mundo-d: rgba(0,173,239,.08);
+  --mundo-linhas: .07;
+  --sombra-contato: 0 1px 0 rgba(255,255,255,.03) inset, 0 14px 34px -16px rgba(0,0,0,.8);
+  --nivel: rgba(62,190,255,.16);
+  --g-topo: var(--wata-agua-300); --g-base: var(--wata-agua-800);
+  --dica-fundo: #e7ecef; --dica-texto: #000e19;
+  --nevoa-fundo: rgba(0,7,17,.62);
+}
+
+[data-movimento="reduzido"] { --wata-dur-curto: 0ms; --wata-dur-medio: 0ms; --wata-dur-longo: 0ms; --wata-dur-cena: 0ms; }
+@media (prefers-reduced-motion: reduce) {
+  .wata-v2 *, .wata-v2 *::before, .wata-v2 *::after { animation: none !important; transition: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}
+[data-movimento="reduzido"] .wata-v2 *, [data-movimento="reduzido"] .wata-v2 *::before, [data-movimento="reduzido"] .wata-v2 *::after { animation: none !important; transition: none !important; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 480ms; animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+
+.wata-v2, .wata-v2 *, .wata-v2 *::before, .wata-v2 *::after { box-sizing: border-box; }
+.wata-v2 {
+  margin: 0; min-height: 100vh; color: var(--c-texto);
+  font: 400 16px/var(--wata-lh-texto) var(--wata-font-texto); font-synthesis: none;
+  text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; overflow-x: clip;
+}
+/* The world: one continuous body of water behind every screen. It is painted on the root canvas,
+ * so it spans the whole document with no seam at any viewport height; no section owns a background.
+ * Light pools: green transmitted light lower left, blue lower right, as in the master glass mark. */
+/* Scoped to the v2 root so the screens still on the old stylesheet are untouched. */
+.wata-v2 {
+  background-color: var(--mundo-c);
+  background-image:
+    radial-gradient(900px 620px at 6% calc(100% + 120px), var(--mundo-b) 0%, transparent 70%),
+    radial-gradient(1000px 680px at 96% calc(100% + 80px), var(--mundo-d) 0%, transparent 70%),
+    radial-gradient(1400px 820px at 50% -260px, var(--mundo-a) 0%, transparent 72%);
+  background-repeat: no-repeat; min-height: 100%;
+}
+/* z-index -1 stays inside this root's stacking context */
+.wata-v2 { isolation: isolate; position: relative; }
+.wata-v2::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 100%; max-height: 1100px; z-index: -1; pointer-events: none; opacity: var(--mundo-linhas);
+  background: url('../assets/padroes/curvas-de-nivel-claro.svg') 50% 0 / 1600px 900px no-repeat;
+  -webkit-mask-image: linear-gradient(#000 0%, #000 55%, transparent 100%); mask-image: linear-gradient(#000 0%, #000 55%, transparent 100%);
+}
+[data-tema="escuro"] .wata-v2::after { background-image: url('../assets/padroes/curvas-de-nivel-escuro.svg'); }
+
+.wata-v2 :is(h1, h2, h3, h4) { margin: 0; font-family: var(--wata-font-display); font-weight: 500; line-height: var(--wata-lh-titulo); letter-spacing: -.005em; text-wrap: balance; }
+.wata-v2 h1 { font-size: clamp(31px, 3.2vw, 49px); font-stretch: 112%; font-weight: 400; line-height: 1.06; }
+.wata-v2 h2 { font-size: var(--wata-fs-lg); font-stretch: 108%; }
+.wata-v2 h3 { font-size: var(--wata-fs-md); font-stretch: 104%; }
+.wata-v2 h4 { font-size: 17px; font-stretch: 100%; font-weight: 600; }
+.wata-v2 p { margin: 0; text-wrap: pretty; }
+.wata-v2 a { color: var(--c-acento); text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.wata-v2 a:hover { color: var(--c-acento-hover); }
+.wata-v2 :focus-visible { outline: 3px solid var(--c-foco); outline-offset: 2px; }
+.mono { font-family: var(--wata-font-dados); font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.num { font-variant-numeric: tabular-nums; }
+.secundario { color: var(--c-texto-2); }
+.pequeno { font-size: var(--wata-fs-sm); }
+.mini { font-size: var(--wata-fs-xs); }
+.sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pilha { display: grid; gap: var(--wata-space-4); align-content: start; }
+.pilha-2 { display: grid; gap: var(--wata-space-2); align-content: start; }
+.pilha-6 { display: grid; gap: var(--wata-space-6); align-content: start; }
+.linha { display: flex; gap: var(--wata-space-3); align-items: center; flex-wrap: wrap; }
+.entre { justify-content: space-between; }
+.medida { max-width: 68ch; }
+
+/* ---------- Glass: the one material of the system ----------
+ * Modelled on the master glass mark (logo/referencia/flow-master.jpg): a thick, tinted slab with
+ * a lit rim, a bevel that catches light on the upper-left edge and darkens on the lower-right,
+ * micro-bubbles trapped inside, a specular that drifts against the pointer, and the slab's own
+ * colour transmitted onto the surface beneath it (contact light, not a glow). */
+.vidro {
+  --tinta: var(--wata-agua-500);
+  position: relative; isolation: isolate;
+  background:
+    var(--vidro-bolhas) 0 0 / 220px 220px,
+    linear-gradient(162deg, color-mix(in oklab, var(--tinta) var(--tinta-topo), transparent) 0%, transparent 46%),
+    linear-gradient(340deg, color-mix(in oklab, var(--tinta) var(--tinta-base), transparent) 0%, transparent 40%),
+    var(--vidro-preenchimento);
+  -webkit-backdrop-filter: blur(var(--vidro-desfoque)) saturate(var(--vidro-saturacao));
+  backdrop-filter: blur(var(--vidro-desfoque)) saturate(var(--vidro-saturacao));
+  border-radius: var(--raio, var(--wata-radius-painel));
+  box-shadow:
+    inset 0 1px 0 var(--vidro-aresta-alta), inset 1px 0 0 var(--vidro-aresta-lado),
+    inset 0 -1px 0 var(--vidro-aresta-baixa), inset -1px 0 0 var(--vidro-aresta-baixa),
+    inset 0 -14px 26px -18px var(--vidro-borda-interna),
+    inset 0 0 0 1px var(--vidro-bisel),
+    var(--sombra-contato),
+    0 28px 46px -30px color-mix(in oklab, var(--tinta) var(--luz-transmitida), transparent);
+}
+.vidro.folha { --tinta: var(--wata-folha-400); }
+.vidro::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 0;
+  background: var(--vidro-rim);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* Edge caustic: the bright streak that runs along the upper-left bevel of thick glass. */
+.vidro::after {
+  content: ""; position: absolute; pointer-events: none; z-index: 0; border-radius: inherit;
+  inset: 2px; background:
+    radial-gradient(60% 9px at 22% 0%, var(--vidro-caustica) 0%, transparent 100%),
+    radial-gradient(9px 45% at 0% 28%, var(--vidro-caustica) 0%, transparent 100%);
+  opacity: .9;
+}
+.vidro > * { position: relative; z-index: 1; }
+.vidro > .reflexo { position: absolute; z-index: 0; pointer-events: none; inset: 0; border-radius: inherit; overflow: hidden; }
+.vidro > .reflexo::before { content: ""; position: absolute; top: -30%; left: -15%; width: 70%; height: 90%;
+  background: var(--vidro-especular); opacity: .75; transform: translate3d(var(--rx, 0px), var(--ry, 0px), 0); }
+.vidro.forte { background: var(--vidro-bolhas) 0 0 / 220px 220px, var(--vidro-forte); }
+.vidro-clip { overflow: hidden; }
+
+/* ---------- Shell ---------- */
+.faixa-prototipo { display: flex; gap: 10px; align-items: center; padding: 8px 20px; font-size: 13px; line-height: 1.4;
+  color: var(--c-estado-pendente); background: var(--c-estado-pendente-fundo); border-bottom: 1px solid var(--c-linha); }
+.faixa-prototipo svg { flex: none; }
+.pular { position: absolute; left: 12px; top: -60px; z-index: 100; background: var(--c-superficie); color: var(--c-texto); padding: 10px 14px; border-radius: 8px; box-shadow: var(--e-2); }
+.pular:focus { top: 12px; }
+/* The sticky header must never cover what the browser scrolls to: focus moved by a screen (first field with an
+ * error, a result heading), an anchor or find-in-page (WCAG 2.4.11). Header height (68px) plus breathing room. */
+html:has(.wata-v2 .cabecalho) { scroll-padding-top: 84px; }
+.cabecalho { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 16px; padding: 10px 20px; min-height: 68px;
+  --raio: 0; border-bottom: 1px solid var(--vidro-borda); }
+.cabecalho .marca { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; min-width: 0; }
+
+.cabecalho .marca .sub { font-size: 12px; color: var(--c-texto-2); border-left: 1px solid var(--c-linha-forte); padding-left: 12px; white-space: nowrap; }
+.cabecalho .acoes { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.corpo { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 0; min-height: calc(100vh - 68px); }
+.trilho { position: sticky; top: 68px; align-self: start; height: calc(100vh - 68px); padding: 22px 14px 18px 18px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; }
+.conteudo { padding: 28px clamp(16px, 3vw, 44px) 56px; min-width: 0; }
+.conteudo:focus { outline: none; }
+.rodape { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: space-between; padding: 18px clamp(16px, 3vw, 44px); font-size: 12px; color: var(--c-texto-2); border-top: 1px solid var(--c-linha); }
+.rodape .credito { opacity: .85; }
+.cabecalho .so-movel, .so-movel.botao { display: none; }
+@media (max-width: 960px) {
+  .corpo { grid-template-columns: minmax(0, 1fr); }
+  .trilho { display: none; }
+  .cabecalho .so-movel, .so-movel.botao { display: inline-flex; }
+  .so-largo { display: none !important; }
+  .cabecalho { padding: 8px 14px; gap: 10px; }
+  .cabecalho .marca .sub { display: none; }
+  .conteudo { padding: 20px 16px 48px; }
+  .faixa-prototipo { padding: 8px 14px; font-size: 12px; }
+}
+@media (max-width: 420px) { .cabecalho .marca-simbolo { height: 32px; } .cabecalho .marca-nome { font-size: 17px; } }
+
+/* Nav as a river: items hang on a thin watercourse; the active drop flows between them. */
+.rio-nav { position: relative; display: grid; gap: 2px; padding-left: 18px; margin: 0; list-style: none; }
+.rio-nav::before { content: ""; position: absolute; left: 6px; top: 10px; bottom: 10px; width: 2px; border-radius: 2px; background: var(--c-linha); }
+.rio-nav .gota-ativa { position: absolute; left: 0; top: 0; width: 14px; height: 40px; pointer-events: none; transform-origin: 50% 0; }
+.rio-nav a { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 12px; border-radius: 10px; color: var(--c-texto-2); text-decoration: none; font-weight: 600; font-size: 15px; }
+.rio-nav a:hover { color: var(--c-texto); background: color-mix(in oklab, var(--c-acento) 7%, transparent); }
+.rio-nav a[aria-current="page"] { color: var(--c-texto); background: var(--c-acento-fundo); }
+.rio-nav a[aria-current="page"] svg { color: var(--c-acento); }
+.trilho .grupo-rot { font-size: 12px; font-weight: 600; color: var(--c-texto-2); padding: 0 0 6px 18px; letter-spacing: .02em; }
+.gaveta-fundo { position: fixed; inset: 0; z-index: 60; background: var(--nevoa-fundo); }
+.gaveta { position: fixed; z-index: 61; top: 10px; right: 10px; left: 10px; max-height: calc(100vh - 20px); overflow: auto; padding: 18px; --raio: 22px; transform-origin: 100% 0; }
+
+/* Page scaffolding */
+.pagina { display: grid; gap: 28px; }
+.pagina-cab { display: grid; gap: 10px; }
+.pagina-cab .lead { color: var(--c-texto-2); max-width: 70ch; font-size: 17px; }
+.grade { display: grid; gap: 20px; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.c-12 { grid-column: span 12; } .c-8 { grid-column: span 8; } .c-7 { grid-column: span 7; } .c-6 { grid-column: span 6; } .c-5 { grid-column: span 5; } .c-4 { grid-column: span 4; }
+@media (max-width: 1180px) { .c-4, .c-5 { grid-column: span 6; } .c-7, .c-8 { grid-column: span 12; } .c-5.cola { grid-column: span 12; } }
+@media (max-width: 760px) { .grade > * { grid-column: span 12 !important; } }
+.selo-fonte { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-texto-2); }
+.rotulo-dado { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; color: var(--c-estado-pendente); background: var(--c-estado-pendente-fundo); }
+.rotulo-dado.real { color: var(--c-estado-aprovado); background: var(--c-estado-aprovado-fundo); }
+.secao-tit { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.dl { display: grid; grid-template-columns: minmax(84px, max-content) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 14px; }
+.dl dt { color: var(--c-texto-2); }
+.dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) { .dl { grid-template-columns: minmax(0, 1fr); gap: 2px 0; } .dl dd { margin-bottom: 8px; } }
+.valor-grande { font-family: var(--wata-font-display); font-weight: 300; font-stretch: 118%; font-size: clamp(40px, 5vw, 61px); line-height: 1; font-variant-numeric: tabular-nums; }
+.valor-grande small { font-size: .38em; font-weight: 500; font-stretch: 100%; color: var(--c-texto-2); margin-left: 6px; }
+/* Wordmark set live (Archivo, widest axis) next to the single symbol file. */
+.cabecalho .marca-simbolo { height: 40px; width: auto; display: block; filter: drop-shadow(0 4px 8px rgba(2,22,36,.18)); }
+[data-tema="escuro"] .cabecalho .marca-simbolo { filter: drop-shadow(0 4px 10px rgba(0,0,0,.5)); }
+.cabecalho .marca-nome { font: 600 20px/1 var(--wata-font-display); font-stretch: 125%; letter-spacing: .04em; color: var(--c-texto); }
+@media (max-width: 1240px) { .cabecalho .marca .sub { max-width: 170px; white-space: normal; line-height: 1.25; } }
+@media (max-width: 420px) { .cabecalho .marca-simbolo { height: 32px; } .cabecalho .marca-nome { font-size: 17px; } }
+.cabecalho .marca { flex: none; }
+@media (max-width: 640px) { .so-largo-carteira { display: none; } }
+@media (max-width: 960px) { .cabecalho .marca-nome { font-size: 18px; } }

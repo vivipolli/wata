@@ -1,0 +1,40 @@
+/* Funder screens (overview and deposit). Components keep their own styles in ds.css. */
+.saldos.saldos-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1180px) { .saldos.saldos-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .saldos.saldos-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.fin-acoes { margin-top: 16px; }
+.fin-nota { margin-top: 10px; }
+/* A link styled as a button keeps the button colours, not the link colour */
+.wata-v2 a.botao, .wata-v2 a.botao:hover { color: var(--fg); text-decoration: none; }
+.linha-conta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+
+/* Where the deposited value went: one bar, exact amounts in the legend */
+.distribuicao { display: grid; gap: 8px; }
+.dist-barra { display: flex; height: 14px; border-radius: 999px; overflow: hidden; background: var(--c-superficie-3); border: 1px solid var(--c-linha); }
+.dist-barra > span { display: block; height: 100%; }
+.dist-legenda { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.dist-legenda li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.dist-gota { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.st-liberado { background: var(--c-estado-liberado); }
+.st-aprovado { background: var(--c-estado-aprovado); }
+.st-revisao { background: var(--c-estado-revisao); }
+.st-livre { background: var(--c-texto-2); }
+
+/* History of deposits and releases */
+.historico { list-style: none; margin: 0; padding: 0; display: grid; }
+.historico li { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--c-linha); }
+.historico li:last-child { border-bottom: 0; }
+.hist-gota { width: 12px; height: 12px; border-radius: 50%; }
+.hist-txt { display: grid; gap: 2px; min-width: 0; }
+.hist-v { text-align: end; white-space: nowrap; }
+@media (max-width: 620px) {
+  .historico li { grid-template-columns: 12px minmax(0, 1fr); }
+  .historico li > :nth-child(3), .historico li > :nth-child(4) { grid-column: 2; justify-self: start; text-align: start; }
+}
+
+.nota-seguranca { display: flex; align-items: flex-start; gap: 8px; color: var(--c-texto-2); }
+.nota-seguranca svg { flex: none; margin-top: 2px; }
+
+.pendentes { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pendentes li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; }

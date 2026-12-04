@@ -47,4 +47,24 @@ describe('Certificate records', () => {
     await expect(database.markCertificateScheduled(id, { ...scheduled, scheduleId: '0.0.6001' })).resolves.toBe(true)
     expect((await database.getCertificateByPayment(paymentId))?.schedule_id).toBe('0.0.6001')
   })
+
+  it('fixes the schedule expiry only before scheduling', async () => {
+    const id = await database.createCertificate({ paymentId, metadataJson: '{}', metadataSha256: 'aa' })
+    const at = new Date('2026-11-10T00:00:00Z')
+    await expect(database.setCertificateScheduleExpiry(id, at)).resolves.toBe(true)
+    expect((await database.getCertificate(id))?.schedule_expires_at?.toISOString()).toBe(at.toISOString())
+    await database.markCertificateScheduled(id, scheduled)
+    await expect(database.setCertificateScheduleExpiry(id, new Date())).resolves.toBe(false)
+  })
+
+  it('records the delivery transaction and the delivery only for a minted certificate, once', async () => {
+    const id = await database.createCertificate({ paymentId, metadataJson: '{}', metadataSha256: 'aa' })
+    await expect(database.setCertificateDeliveryTransaction(id, '0.0.2@1.1')).resolves.toBe(false)
+    await database.markCertificateScheduled(id, scheduled)
+    await database.markCertificateMinted(id, '0.0.6000', { serialNumber: 1, mintTransactionHash: null })
+    await expect(database.setCertificateDeliveryTransaction(id, '0.0.2@1.1')).resolves.toBe(true)
+    await expect(database.markCertificateDelivered(id, null)).resolves.toBe(true)
+    await expect(database.markCertificateDelivered(id, '0.0.2@9.9')).resolves.toBe(false)
+    expect(await database.getCertificate(id)).toMatchObject({ delivery_transaction_id: '0.0.2@1.1', delivered_at: expect.any(Date) })
+  })
 })

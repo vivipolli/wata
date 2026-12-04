@@ -9,19 +9,21 @@ import jwt from 'jsonwebtoken'
 
 jest.mock('../../src/services/orm/prismaDatabase', () => ({ PrismaDatabase: class {} }))
 jest.mock('../../src/services/hedera', () => ({ HederaService: class {} }))
-jest.mock('../../src/services/hfs', () => ({ hfsService: { createAuditReport: jest.fn(async () => '0.0.5005') } }))
 jest.mock('../../src/services/hcs', () => ({ hcsService: { publishAuditRecord: jest.fn(async () => '0.0.1001@1.2') } }))
 
 const SECRETS = {
   HEDERA_PRIVATE_KEY: 'sentinel-operator-key-7f3a9c',
-  ORACLE_PRIVATE_KEY: 'sentinel-oracle-key-4b81d2',
   JWT_SECRET: 'sentinel-jwt-secret-that-is-long-enough-0123456789'
 }
 Object.assign(process.env, SECRETS)
 
 import paymentRoutes from '../../src/routes/payments'
 import agreementRoutes from '../../src/routes/agreements'
-import { OracleService } from '../../src/services/oracle'
+import oracleRoutes from '../../src/routes/oracle'
+import { ScorePeriodOracle } from '../../src/services/scorePeriod'
+import { ineaRowsToMeasurementInputs } from '../../src/score/inea'
+import fs from 'fs'
+import path from 'path'
 import { EscrowError } from '../../src/services/escrow'
 
 const MANAGER = { id: 3, email: 'manager@test.local', name: 'Manager', role: 'MANAGER', is_active: true }
@@ -29,6 +31,16 @@ const token = jwt.sign({ userId: MANAGER.id, email: MANAGER.email, role: MANAGER
   algorithm: 'HS256', expiresIn: '1h', issuer: 'wata-chain', audience: 'wata-users'
 })
 const AUDIT = 'ab'.repeat(32)
+// Real INEA measurements (MC0002, 2024), so the per-period oracle reaches the escrow submission
+const MEASUREMENTS = ineaRowsToMeasurementInputs(
+  JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'inea-rh8-pilot.json'), 'utf8')).rows
+    .filter((r: any) => r.estacao === '00RJ04MC0002' && r.data.startsWith('2024'))
+    .map((r: any, i: number) => ({ ...r, aba: '2024', linha: String(i) })),
+  'b930b9e0'
+).map((m, i) => ({
+  id: i + 1, station_code: m.stationCode, parameter: m.parameter, value: m.value, unit: m.unit,
+  qualifier: m.qualifier, sampled_at: new Date(m.sampledAt), source: m.source, source_ref: m.sourceRef
+}))
 
 let output: string[]
 
@@ -54,7 +66,7 @@ function fakeDb(): any {
   return {
     getUserById: async (id: number) => (id === MANAGER.id ? MANAGER : null),
     getAgreement: async () => ({
-      id: 1, blockchain_id: 0, producer_address: '0x' + '11'.repeat(20), period_amount: '100', score_threshold: 70, governance_mode: 'AUTO'
+      id: 1, blockchain_id: 0, station_code: 'MC0002', producer_address: '0x' + '11'.repeat(20), period_amount: '100', score_threshold: 70, governance_mode: 'AUTO'
     }),
     getBatchesByAgreement: async () => [{ id: 9, score: 0.9, audit_hash: AUDIT, period_id: 9 }],
     getPaymentsByAgreement: async () => [],
@@ -62,12 +74,12 @@ function fakeDb(): any {
     recordPaymentRelease: async () => undefined,
     markPaymentFailed: async () => undefined,
     attachPaymentHcs: async () => undefined,
-    createBatch: async () => 11,
     createOracleLog: async () => 1,
     updateBatchStatus: async () => undefined,
-    markReadingsAsValidated: async () => undefined,
     attachBatchLedgerReferences: async () => undefined,
-    linkAgreementOnchain: async () => true
+    linkAgreementOnchain: async () => true,
+    getMeasurements: async () => MEASUREMENTS,
+    reserveScoreBatch: async () => ({ batchId: 21, resumed: false })
   }
 }
 
@@ -103,13 +115,13 @@ describe.each([['success', false], ['failure', true]])('escrow flows on %s', (_l
     bodies.push(JSON.stringify((await request(app).post('/api/payments/trigger-check/1').set(auth).send({})).body))
     bodies.push(JSON.stringify((await request(app).post('/api/agreements/1/link-onchain').set(auth).send({ onchainAgreementId: 0 })).body))
 
-    process.env.SCORE_VERSION = '1'
-    const oracle = new OracleService(db, {} as any, escrow)
-    const batch: any = {
-      auditHash: AUDIT, signature: 'sig', score: 0.8, readings: [{ id: 1 }], validReadings: [{ id: 1 }],
-      invalidReadings: [], averageTurbidity: 3, medianTurbidity: 3, outliersDetected: 0
-    }
-    await oracle.submitValidatedBatch(1, batch).catch((error: Error) => bodies.push(error.message))
+    // The per-period oracle, end to end through its route, on success and on ledger failure
+    const oracle = new ScorePeriodOracle(db, () => escrow, async () => audit as any)
+    app.use('/api/oracle', oracleRoutes(db, {} as any, { scorePeriod: oracle }))
+    const scored = await request(app).post('/api/oracle/score-period').set(auth)
+      .send({ agreementId: 1, from: '2024-01-01T00:00:00Z', to: '2024-12-31T23:59:59Z' })
+    expect(scored.status).toBe(failing ? 502 : 201)
+    bodies.push(JSON.stringify(scored.body))
 
     expect(output.length + bodies.length).toBeGreaterThan(0)
     expectNoSecrets([...output, ...bodies])

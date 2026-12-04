@@ -1,0 +1,7 @@
+/* Gallery-only layout. */
+.galeria { gap: 44px; }
+.gal-icone { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px; border: 1px solid var(--c-linha); background: var(--c-superficie); color: var(--c-texto); cursor: pointer; }
+.gal-icone:hover { color: var(--c-acento); }
+.gal-barra { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; padding: 14px clamp(16px, 3vw, 44px); border-bottom: 1px solid var(--c-linha); }
+.gal-barra .gal-controles { display: flex; flex-wrap: wrap; gap: 12px; }
+.gal-conteudo { padding: 28px clamp(16px, 3vw, 44px) 56px; }

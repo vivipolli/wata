@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals'
 import { PrismaDatabase } from '../src/services/orm/prismaDatabase'
+import { createScoredBatch } from './helpers/scoredBatch'
 
 describe('Database Tests', () => {
   let database: PrismaDatabase
@@ -11,22 +12,17 @@ describe('Database Tests', () => {
     await database.initialize()
     
     // Clean up database before each test
-    try {
-      const { getPrismaClient } = await import('../src/services/orm/prismaDatabase')
-      const prisma = getPrismaClient()
-      await prisma.$transaction([
-        prisma.audit_records.deleteMany(),
-        prisma.investments.deleteMany(),
-        prisma.oracle_logs.deleteMany(),
-        prisma.payments.deleteMany(),
-        prisma.readings.deleteMany(),
-        prisma.batches.deleteMany(),
-        prisma.agreements.deleteMany(),
-        prisma.users.deleteMany()
-      ])
-    } catch (error) {
-      // Ignore errors if tables don't exist yet
-    }
+    // The schema exists (globalSetup pushes it): a failed cleanup fails the test instead of leaving rows behind
+    const { getPrismaClient } = await import('../src/services/orm/prismaDatabase')
+    const prisma = getPrismaClient()
+    await prisma.$transaction([
+      prisma.investments.deleteMany(),
+      prisma.oracle_logs.deleteMany(),
+      prisma.payments.deleteMany(),
+      prisma.batches.deleteMany(),
+      prisma.agreements.deleteMany(),
+      prisma.users.deleteMany()
+    ])
   })
 
   afterEach(async () => {
@@ -81,36 +77,6 @@ describe('Database Tests', () => {
     expect(investment?.amount).toBe('1000')
   })
 
-  it('should create audit record', async () => {
-    const agreementId = await database.createAgreement({
-      agreementHash: 'test-hash-audit',
-      producerName: 'Test Producer',
-      producerAddress: '0.0.123456',
-      baseValue: 100,
-      hectares: 50
-    })
-
-    const auditId = await database.createAuditRecord({
-      agreementId,
-      auditHash: '0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
-      score: 85,
-      producerAddress: '0.0.123456',
-      investorAddress: '0.0.789012',
-      hcsTransactionId: '0.0.123456@1234567890.123456789',
-      hfsFileId: '0.0.789012'
-    })
-
-    expect(auditId).toBeGreaterThan(0)
-
-    const audit = await database.getAuditRecord(auditId)
-    expect(audit).toBeDefined()
-    expect(audit?.agreement_id).toBe(agreementId)
-    expect(audit?.audit_hash).toBe('0xabcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890')
-    expect(audit?.score).toBe(85)
-    expect(audit?.hcs_transaction_id).toBe('0.0.123456@1234567890.123456789')
-    expect(audit?.hfs_file_id).toBe('0.0.789012')
-  })
-
   it('should create batch with validation status', async () => {
     const agreementId = await database.createAgreement({
       agreementHash: 'test-hash-batch',
@@ -120,14 +86,7 @@ describe('Database Tests', () => {
       hectares: 50
     })
 
-    const batchId = await database.createBatch({
-      agreementId,
-      auditHash: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
-      score: 75,
-      readingsCount: 10,
-      averageTurbidity: 2.5,
-      validationStatus: 'pending'
-    })
+    const batchId = await createScoredBatch(database, { agreementId: agreementId, auditHash: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef', score: 75, readingsCount: 10 })
 
     expect(batchId).toBeGreaterThan(0)
 
@@ -135,7 +94,8 @@ describe('Database Tests', () => {
     expect(batch).toBeDefined()
     expect(batch?.agreement_id).toBe(agreementId)
     expect(batch?.score).toBe(75)
-    expect(batch?.validation_status).toBe('pending')
+    // The per-period oracle stores a scored batch as 'validated' until it is submitted
+    expect(batch?.validation_status).toBe('validated')
   })
 
   it('should create payment with V3 fields', async () => {
@@ -147,14 +107,7 @@ describe('Database Tests', () => {
       hectares: 50
     })
 
-    const batchId = await database.createBatch({
-      agreementId,
-      auditHash: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
-      score: 75,
-      readingsCount: 10,
-      averageTurbidity: 2.5,
-      validationStatus: 'pending'
-    })
+    const batchId = await createScoredBatch(database, { agreementId: agreementId, auditHash: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef', score: 75, readingsCount: 10 })
 
     const paymentId = await database.createPayment({
       agreementId,
@@ -226,34 +179,5 @@ describe('Database Tests', () => {
     expect(investments).toHaveLength(2)
     const amounts = investments.map(inv => inv.amount).sort((a, b) => Number(BigInt(b) - BigInt(a)))
     expect(amounts).toEqual(['1000', '500'])
-  })
-
-  it('should get audit records by agreement', async () => {
-    const agreementId = await database.createAgreement({
-      agreementHash: 'test-hash-audits',
-      producerName: 'Test Producer',
-      producerAddress: '0.0.123456',
-      baseValue: 100,
-      hectares: 50
-    })
-
-    await database.createAuditRecord({
-      agreementId,
-      auditHash: '0x1111111111111111111111111111111111111111111111111111111111111111',
-      score: 80
-    })
-
-    await new Promise(resolve => setTimeout(resolve, 10))
-
-    await database.createAuditRecord({
-      agreementId,
-      auditHash: '0x2222222222222222222222222222222222222222222222222222222222222222',
-      score: 90
-    })
-
-    const audits = await database.getAuditRecordsByAgreement(agreementId)
-    expect(audits).toHaveLength(2)
-    const scores = audits.map(audit => audit.score).sort((a, b) => b - a)
-    expect(scores).toEqual([90, 80])
   })
 })

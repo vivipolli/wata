@@ -1,4 +1,6 @@
 import helmet from 'helmet'
+import express from 'express'
+import { sendServerError } from '../utils/serverError'
 import rateLimit from 'express-rate-limit'
 import { Request, Response, NextFunction } from 'express'
 
@@ -37,6 +39,19 @@ export function getAllowedOrigins(): string[] {
 
   return Array.from(new Set(origins))
 }
+
+/**
+ * Request body limit. The largest body a route takes is a batch of 1000 measurements (POST /api/measurements,
+ * MAX_BATCH): with every text field at its validated maximum it is about 0.9 MB of UTF-8 when each character
+ * takes 3 bytes, and 0.5 MB in ASCII. 1 MB covers it and matches the staging proxy (client_max_body_size 1m).
+ * The INEA CSV import has its own text parser with a larger limit on that route only (routes/measurements.ts).
+ */
+export const BODY_LIMIT = '1mb'
+
+export const bodyParsers = [
+  express.json({ limit: BODY_LIMIT }),
+  express.urlencoded({ extended: true, limit: BODY_LIMIT })
+]
 
 /**
  * Security middleware configuration
@@ -164,6 +179,7 @@ export const requestLogger = (req: Request, res: Response, next: NextFunction): 
   res.on('finish', () => {
     const duration = Date.now() - start
     const logData = {
+      requestId: res.locals.requestId,
       method: req.method,
       url: req.url,
       status: res.statusCode,
@@ -185,17 +201,22 @@ export const requestLogger = (req: Request, res: Response, next: NextFunction): 
 /**
  * Error handling middleware
  */
+// Body-parser refusals are the client's to fix: a stable code instead of a 500 (the error is still logged)
+const BODY_ERRORS: Record<string, { status: number; code: string; message: string }> = {
+  'entity.too.large': { status: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' },
+  'entity.parse.failed': { status: 400, code: 'INVALID_BODY', message: 'Request body is not valid JSON' },
+  'encoding.unsupported': { status: 415, code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Request body encoding is not supported' },
+  'charset.unsupported': { status: 415, code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Request body charset is not supported' }
+}
+
 export const errorHandler = (err: Error, req: Request, res: Response, next: NextFunction): void => {
-  console.error('Error:', err)
-  
-  // Don't leak error details in production
-  const isDevelopment = process.env.NODE_ENV === 'development'
-  
-  res.status(500).json({
-    success: false,
-    error: isDevelopment ? err.message : 'Internal server error',
-    ...(isDevelopment && { stack: err.stack })
-  })
+  const body = BODY_ERRORS[(err as { type?: string })?.type ?? '']
+  if (body) {
+    sendServerError(res, err, body.message, `request body ${req.method} ${req.path}`, body.status, { code: body.code })
+    return
+  }
+  // Same answer in every environment: details only in the server log, under the request id.
+  sendServerError(res, err, 'Internal server error', `unhandled ${req.method} ${req.path}`)
 }
 
 /**

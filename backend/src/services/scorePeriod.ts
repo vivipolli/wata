@@ -6,11 +6,13 @@ import type { ScoreRule } from '../score/rule'
 import type { EscrowService } from './escrow'
 import type { HederaConsensusService } from './hcs'
 
-export type ScorePeriodErrorCode = 'INVALID_PERIOD' | 'NOT_FOUND' | 'NOT_READY' | 'OVERLAP' | 'LEDGER'
+// LEDGER_MISMATCH: the on-chain period carries another audit hash than the stored batch (never resent)
+// OUTCOME_PENDING: an earlier submission of the same batch may still land; nothing is resent until it is known
+export type ScorePeriodErrorCode = 'INVALID_PERIOD' | 'NOT_FOUND' | 'NOT_READY' | 'OVERLAP' | 'LEDGER' | 'LEDGER_MISMATCH' | 'OUTCOME_PENDING'
 
 export class ScorePeriodError extends Error {
-  constructor(public readonly code: ScorePeriodErrorCode, message: string) {
-    super(message)
+  constructor(public readonly code: ScorePeriodErrorCode, message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause })
     this.name = 'ScorePeriodError'
   }
 }
@@ -24,10 +26,26 @@ interface ScorePeriodDatabase {
   }): Promise<{ batchId: number; resumed: boolean } | { overlap: number }>
   updateBatchStatus(batchId: number, status: string, submittedAt?: Date, periodId?: number): Promise<void>
   createOracleLog(data: { batchId: number; action: string; details?: string; transactionHash?: string }): Promise<number>
+  getOracleLogForBatchAction(batchId: number, action: string): Promise<{ details: string | null } | null>
   attachBatchLedgerReferences(batchId: number, info: { hcsTransactionId?: string | null }): Promise<void>
 }
 
 type AuditPublisher = Pick<HederaConsensusService, 'publishAuditRecord'>
+type EscrowPort = Pick<EscrowService, 'submitBatch' | 'getPeriod' | 'transactionOutcome'>
+
+/** Where a failure that does not stop the request is recorded (the route logs it with the request id). */
+export type FailureLog = (context: string, error: unknown) => void
+
+// Oracle log actions of one submission: the transaction id before sending, then the outcome
+export const SCORE_PREPARED = 'score_period_prepared'
+export const SCORE_SUBMITTED = 'score_period_submitted'
+export const SCORE_RECONCILED = 'score_period_reconciled'
+
+// A Hedera transaction can reach consensus only inside its valid window (SDK default 120 s, docs.hedera.com
+// "transaction valid duration"); past this margin, one not on the Mirror Node will never execute.
+export const SUBMISSION_SETTLE_SECONDS = 180
+
+const SDK_TRANSACTION_ID = /^\d+\.\d+\.\d+@(\d+)\.\d{1,9}$/
 
 /**
  * Scores an agreement's monitoring station over a period from stored measurements and submits the
@@ -37,12 +55,22 @@ type AuditPublisher = Pick<HederaConsensusService, 'publishAuditRecord'>
 export class ScorePeriodOracle {
   constructor(
     private readonly database: ScorePeriodDatabase,
-    private readonly escrow: () => Pick<EscrowService, 'submitBatch'>,
+    private readonly escrow: () => EscrowPort,
     private readonly audit: () => Promise<AuditPublisher>,
     private readonly rule: ScoreRule = PILOT_RULE
   ) {}
 
-  async scorePeriod(agreementId: number, from: Date, to: Date) {
+  /**
+   * Computes the score of a period from the stored measurements without reserving a batch or touching the
+   * ledger: the free preview the manager reads before paying for the submission. Same checks and the same
+   * computation as scorePeriod, so the preview and the submitted score cannot differ for the same data.
+   */
+  async previewPeriod(agreementId: number, from: Date, to: Date) {
+    const { result, rows } = await this.compute(agreementId, from, to)
+    return { status: 'preview' as const, measurements: rows.length, report: result }
+  }
+
+  private async compute(agreementId: number, from: Date, to: Date) {
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
       throw new ScorePeriodError('INVALID_PERIOD', 'from and to must be valid dates with from <= to')
     }
@@ -59,6 +87,15 @@ export class ScorePeriodOracle {
       station: r.station_code, sampledAt: new Date(r.sampled_at).toISOString()
     }))
     const result = computeScore(measurements, this.rule)
+    return { agreement, rows, result }
+  }
+
+  /**
+   * logFailure records failures that do not stop the submission (the HCS publication); the route passes
+   * one bound to the request id. now() is injectable for the settle-window tests.
+   */
+  async scorePeriod(agreementId: number, from: Date, to: Date, logFailure: FailureLog, now: () => number = Date.now) {
+    const { agreement, rows, result } = await this.compute(agreementId, from, to)
     if (result.status !== 'scored' || result.score === null || result.onchainScore === null) {
       return { status: 'no_score' as const, report: result }
     }
@@ -93,20 +130,33 @@ export class ScorePeriodOracle {
     // The batch is the on-chain period
     const periodId = batchId
 
-    let submission
-    try {
-      submission = await this.escrow().submitBatch({
-        agreementId: agreement.blockchain_id, periodId, auditHash, score: result.onchainScore, scoreVersion: this.rule.version
-      })
-    } catch (error) {
-      // The batch stays unsubmitted: the same period (same audit hash) can be retried
-      throw new ScorePeriodError('LEDGER', error instanceof Error ? error.message : 'Escrow submission failed')
+    const escrow = this.escrow()
+    let submission: { transactionId: string | null; transactionHash: string | null; state: string }
+    let reconciled = false
+    // A batch reserved before (resumed) may already be on-chain with its outcome lost:
+    // reconcile it from the ledger first and never resend blindly.
+    const known = reservation.resumed ? await this.reconcile(escrow, agreement.blockchain_id, periodId, batchId, auditHash, now) : null
+    if (known) {
+      submission = known
+      reconciled = true
+    } else {
+      try {
+        submission = await escrow.submitBatch({
+          agreementId: agreement.blockchain_id, periodId, auditHash, score: result.onchainScore, scoreVersion: this.rule.version
+        }, async transactionId => {
+          // Recorded before sending: a lost outcome can then be found on the ledger by this id
+          await this.database.createOracleLog({ batchId, action: SCORE_PREPARED, details: JSON.stringify({ transactionId }) })
+        })
+      } catch (error) {
+        // The batch stays unsubmitted; a retry reconciles the prepared transaction before sending again
+        throw new ScorePeriodError('LEDGER', 'Escrow submission failed', error)
+      }
     }
 
     await this.database.updateBatchStatus(batchId, 'submitted', new Date(), periodId)
     await this.database.createOracleLog({
       batchId,
-      action: 'score_period_submitted',
+      action: reconciled ? SCORE_RECONCILED : SCORE_SUBMITTED,
       details: JSON.stringify({ transactionId: submission.transactionId, periodId, onchainState: submission.state, ruleVersion: this.rule.version }),
       transactionHash: submission.transactionHash ?? undefined
     })
@@ -119,19 +169,57 @@ export class ScorePeriodOracle {
         auditHash,
         score: result.score,
         timestamp: new Date().toISOString(),
-        transactionHash: submission.transactionHash ?? submission.transactionId,
+        transactionHash: submission.transactionHash ?? submission.transactionId ?? auditHash,
         producerAddress: agreement.producer_address
       })
       await this.database.attachBatchLedgerReferences(batchId, { hcsTransactionId })
     } catch (error) {
-      // The submission is final on-chain; a failed publication is logged and never undoes it
-      console.error(`HCS publication failed for batch ${batchId}:`, error)
+      // The submission is final on-chain; a failed publication never undoes it. It is recorded with the
+      // request id and the answer says hcsPublished: false, so it can be published again.
+      logFailure(`oracle.scorePeriod.hcs batch ${batchId}`, error)
     }
 
     return {
       status: 'submitted' as const,
       batchId, periodId, auditHash, onchainScore: result.onchainScore, onchainState: submission.state,
-      transactionId: submission.transactionId, transactionHash: submission.transactionHash, hcsTransactionId, report: result
+      transactionId: submission.transactionId, transactionHash: submission.transactionHash, hcsTransactionId,
+      hcsPublished: hcsTransactionId !== undefined, reconciled, report: result
+    }
+  }
+
+  /**
+   * State of a resumed batch on the ledger. Returns the submission when the period already carries this
+   * audit hash; null when it is certainly not on-chain (safe to send); throws when the period holds another
+   * hash, or when an earlier transaction may still reach consensus.
+   */
+  private async reconcile(escrow: EscrowPort, onchainAgreementId: number, periodId: number, batchId: number, auditHash: string, now: () => number) {
+    let prepared: string | null = null
+    const log = await this.database.getOracleLogForBatchAction(batchId, SCORE_PREPARED)
+    if (log?.details) {
+      const parsed = JSON.parse(log.details) as { transactionId?: unknown }
+      if (typeof parsed.transactionId === 'string') prepared = parsed.transactionId
+    }
+    let transactionHash: string | null = null
+    try {
+      if (prepared) {
+        const outcome = await escrow.transactionOutcome(prepared)
+        if (outcome.status === 'success') transactionHash = outcome.transactionHash
+        if (outcome.status === 'not_found') {
+          const validStart = Number(SDK_TRANSACTION_ID.exec(prepared)?.[1] ?? NaN)
+          if (!Number.isFinite(validStart) || now() / 1000 < validStart + SUBMISSION_SETTLE_SECONDS) {
+            throw new ScorePeriodError('OUTCOME_PENDING', `The earlier submission of this period (${prepared}) may still reach consensus; try again in a few minutes`)
+          }
+        }
+      }
+      const period = await escrow.getPeriod(onchainAgreementId, periodId)
+      if (period.state === 'None') return null
+      if (period.auditHash.toLowerCase() !== auditHash.toLowerCase()) {
+        throw new ScorePeriodError('LEDGER_MISMATCH', `Period ${periodId} on-chain carries another audit hash than batch ${batchId}`)
+      }
+      return { transactionId: prepared, transactionHash, state: period.state }
+    } catch (error) {
+      if (error instanceof ScorePeriodError) throw error
+      throw new ScorePeriodError('LEDGER', 'Reading the period on the ledger failed; nothing was sent', error)
     }
   }
 }

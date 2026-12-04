@@ -14,62 +14,170 @@ import * as Contracts from ".";
 declare module "hardhat/types/runtime" {
   interface HardhatEthersHelpers extends HardhatEthersHelpersBase {
     getContractFactory(
-      name: "Lock",
+      name: "CoorReMandateGate",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.Lock__factory>;
+    ): Promise<Contracts.CoorReMandateGate__factory>;
+    getContractFactory(
+      name: "IPeriodEscrow",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.IPeriodEscrow__factory>;
+    getContractFactory(
+      name: "IEscrowLike",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.IEscrowLike__factory>;
+    getContractFactory(
+      name: "MockProducer",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.MockProducer__factory>;
+    getContractFactory(
+      name: "IGateLike",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.IGateLike__factory>;
+    getContractFactory(
+      name: "MockReentrantEscrow",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.MockReentrantEscrow__factory>;
     getContractFactory(
       name: "OracleManager",
       signerOrOptions?: ethers.Signer | FactoryOptions
     ): Promise<Contracts.OracleManager__factory>;
     getContractFactory(
-      name: "PESContract",
+      name: "IOracleManager",
       signerOrOptions?: ethers.Signer | FactoryOptions
-    ): Promise<Contracts.PESContract__factory>;
+    ): Promise<Contracts.IOracleManager__factory>;
+    getContractFactory(
+      name: "PESEscrowV3",
+      signerOrOptions?: ethers.Signer | FactoryOptions
+    ): Promise<Contracts.PESEscrowV3__factory>;
 
     getContractAt(
-      name: "Lock",
+      name: "CoorReMandateGate",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.Lock>;
+    ): Promise<Contracts.CoorReMandateGate>;
+    getContractAt(
+      name: "IPeriodEscrow",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.IPeriodEscrow>;
+    getContractAt(
+      name: "IEscrowLike",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.IEscrowLike>;
+    getContractAt(
+      name: "MockProducer",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.MockProducer>;
+    getContractAt(
+      name: "IGateLike",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.IGateLike>;
+    getContractAt(
+      name: "MockReentrantEscrow",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.MockReentrantEscrow>;
     getContractAt(
       name: "OracleManager",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
     ): Promise<Contracts.OracleManager>;
     getContractAt(
-      name: "PESContract",
+      name: "IOracleManager",
       address: string | ethers.Addressable,
       signer?: ethers.Signer
-    ): Promise<Contracts.PESContract>;
+    ): Promise<Contracts.IOracleManager>;
+    getContractAt(
+      name: "PESEscrowV3",
+      address: string | ethers.Addressable,
+      signer?: ethers.Signer
+    ): Promise<Contracts.PESEscrowV3>;
 
     deployContract(
-      name: "Lock",
+      name: "CoorReMandateGate",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.Lock>;
+    ): Promise<Contracts.CoorReMandateGate>;
+    deployContract(
+      name: "IPeriodEscrow",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IPeriodEscrow>;
+    deployContract(
+      name: "IEscrowLike",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IEscrowLike>;
+    deployContract(
+      name: "MockProducer",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.MockProducer>;
+    deployContract(
+      name: "IGateLike",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IGateLike>;
+    deployContract(
+      name: "MockReentrantEscrow",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.MockReentrantEscrow>;
     deployContract(
       name: "OracleManager",
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.OracleManager>;
     deployContract(
-      name: "PESContract",
+      name: "IOracleManager",
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.PESContract>;
+    ): Promise<Contracts.IOracleManager>;
+    deployContract(
+      name: "PESEscrowV3",
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.PESEscrowV3>;
 
     deployContract(
-      name: "Lock",
+      name: "CoorReMandateGate",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.Lock>;
+    ): Promise<Contracts.CoorReMandateGate>;
+    deployContract(
+      name: "IPeriodEscrow",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IPeriodEscrow>;
+    deployContract(
+      name: "IEscrowLike",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IEscrowLike>;
+    deployContract(
+      name: "MockProducer",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.MockProducer>;
+    deployContract(
+      name: "IGateLike",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.IGateLike>;
+    deployContract(
+      name: "MockReentrantEscrow",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.MockReentrantEscrow>;
     deployContract(
       name: "OracleManager",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
     ): Promise<Contracts.OracleManager>;
     deployContract(
-      name: "PESContract",
+      name: "IOracleManager",
       args: any[],
       signerOrOptions?: ethers.Signer | DeployContractOptions
-    ): Promise<Contracts.PESContract>;
+    ): Promise<Contracts.IOracleManager>;
+    deployContract(
+      name: "PESEscrowV3",
+      args: any[],
+      signerOrOptions?: ethers.Signer | DeployContractOptions
+    ): Promise<Contracts.PESEscrowV3>;
 
     // default types
     getContractFactory(

@@ -1,0 +1,50 @@
+{
+  "what": "Solo rehearsal of the escrow v3.1 redeploy and of the pilot cycle (same code as testnet, network changed only)",
+  "date": "2026-11-01",
+  "solo": "0.95.0 (consensus v0.78.1, mirror v0.164.2, relay 0.80.1)",
+  "chainId": 298,
+  "commit": "99bef6f2",
+  "deployed": {
+    "oracleManager": "0.0.1007",
+    "escrow": "0.0.1009",
+    "gate": "0.0.1011",
+    "mandateId": "0x42202eb8491394f70beaba2e69ff451666dd93cfccb41a0e3e8a4f16e8fb74a2",
+    "pinnedBytecodeMatches": true
+  },
+  "mandateDocumentFormat": "coorre-mandate/1, id = sha256(JCS(document)), document hashed from the file read back before registration",
+  "pilot": {
+    "agreements": 5,
+    "periods": 20,
+    "released": 18,
+    "belowThreshold": 1,
+    "rejectedThenClosedNoPay": 1,
+    "autoPaidWithoutDecision": 1,
+    "depositedTinybar": "4000000000",
+    "releasedTinybar": "3600000000",
+    "refundedTinybar": "400000000",
+    "finalLiabilitiesTinybar": "0",
+    "invariantsCheckedAfterEveryStep": true
+  },
+  "relayValueUnit": "msg.value through the JSON-RPC relay is weibar: tinybar x 10^10 deposited exactly 1200000000 tinybar per 12-HBAR deposit; the relay refuses a gas price below its eth_gasPrice (Solo 710000000000 weibar)",
+  "gasUsedMax": {
+    "escrowCreate": 1510290,
+    "gateCreate": 1516244,
+    "oracleManagerCreate": 407097,
+    "authorizeOracle": 92125,
+    "setFinancialManager": 30723,
+    "registerMandate": 106431,
+    "createAgreement": 139239,
+    "depositViaRelay": 76514,
+    "submitBatch": 160018,
+    "decideViaRelay": 171038,
+    "release": 76942,
+    "closeNoPay": 32830,
+    "refund": 75736
+  },
+  "testnetPrices": {
+    "gasPriceTinybarPerGas": 124,
+    "source": "eth_gasPrice on testnet.hashio.io, read-only, 2026-11-01",
+    "exchangeRateCentsPerHbar": "216041/30000"
+  },
+  "note": "Solo fees are not testnet fees (Solo create charged ~8x less in USD than the 2026-10-26 testnet create): only gas is taken from Solo"
+}

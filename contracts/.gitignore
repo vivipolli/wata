@@ -1,2 +1,6 @@
 node_modules
 .env
+coverage/
+coverage.json
+# Hardhat compile cache: local, rewritten on every run
+cache/

@@ -1,0 +1,17 @@
+/* Producer dashboard (PainelProdutor). Shared screen styles live in telas.css. */
+.prod-saldos { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 520px) { .prod-saldos { grid-template-columns: minmax(0, 1fr); } }
+.prod-valor { font-size: clamp(32px, 4vw, 44px); overflow-wrap: anywhere; }
+.prod-seletor { max-width: 420px; }
+.prod-legenda { margin-top: 16px; border-top: 1px solid var(--c-linha); padding-top: 12px; }
+.prod-legenda summary { cursor: pointer; font-weight: 600; width: max-content; max-width: 100%; border-radius: 6px; }
+.prod-legenda summary:focus-visible { outline: 2px solid var(--c-acento); outline-offset: 3px; }
+.prod-legenda dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 12px 0 0; }
+.prod-legenda dl > div { display: grid; gap: 4px; min-width: 0; }
+.prod-legenda dd { margin: 0; color: var(--c-texto-2); }
+@media (max-width: 720px) { .prod-legenda dl { grid-template-columns: minmax(0, 1fr); } }
+/* Long state names wrap inside the stacked table rows instead of being clipped (DS badges are nowrap) */
+@media (max-width: 720px) { .painel-produtor .tabela .selo { white-space: normal; max-width: 100%; } }
+/* Warnings that change how a number must be read (payments missing, another payee address) */
+.prod-aviso { border-left: 3px solid var(--c-alerta); padding: 6px 0 6px 10px; margin: 8px 0 0; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.prod-aviso p { margin: 0; flex: 1 1 220px; min-width: 0; }

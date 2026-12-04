@@ -1,5 +1,10 @@
 /** Minimal RFC 4180 CSV parser (quoted fields, doubled quotes, CRLF), returning objects by header. */
 export function parseCsv(text: string): Array<Record<string, string>> {
+  return parseCsvWithHeader(text).rows
+}
+
+/** Same parser, also returning the header row, so a caller can check the columns of a file without data rows. */
+export function parseCsvWithHeader(text: string): { header: string[]; rows: Array<Record<string, string>> } {
   const records: string[][] = []
   let field = ''
   let record: string[] = []
@@ -18,6 +23,9 @@ export function parseCsv(text: string): Array<Record<string, string>> {
     } else field += c
   }
   if (field !== '' || record.length > 0) { record.push(field); records.push(record) }
-  const [header, ...rows] = records
-  return rows.filter(r => r.length > 1 || r[0] !== '').map(r => Object.fromEntries(header.map((h, j) => [h, r[j] ?? ''])))
+  const [header = [], ...rows] = records
+  return {
+    header,
+    rows: rows.filter(r => r.length > 1 || r[0] !== '').map(r => Object.fromEntries(header.map((h, j) => [h, r[j] ?? ''])))
+  }
 }

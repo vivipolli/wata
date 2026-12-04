@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Git hook entry point; the checks live in tools/guards/pre-commit.sh.
+exec bash "$(git rev-parse --show-toplevel)/tools/guards/pre-commit.sh"

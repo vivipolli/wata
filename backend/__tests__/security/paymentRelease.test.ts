@@ -122,8 +122,17 @@ describe('POST /api/payments/trigger-check', () => {
     expect(db.recordPaymentRelease).toHaveBeenCalledWith(1, expect.objectContaining({ status: 'deferred' }))
   })
 
-  it('follows the chain when the database disagrees: a rejected period is never released', async () => {
-    escrow.getPeriod.mockResolvedValueOnce(period('Rejected', { score: 40 }))
+  it('follows the chain when the database disagrees: a manager-rejected period is never released', async () => {
+    escrow.getPeriod.mockResolvedValueOnce(period('Rejected', { score: 80 }))
+    const res = await trigger()
+    expect(res.status).toBe(409)
+    expect(res.body.error).toContain('rejected by the financial manager')
+    expect(db.createPayment).not.toHaveBeenCalled()
+    expect(escrow.release).not.toHaveBeenCalled()
+  })
+
+  it('follows the chain when the database disagrees: a below-threshold period is never released', async () => {
+    escrow.getPeriod.mockResolvedValueOnce(period('BelowThreshold', { score: 40 }))
 
     const res = await trigger()
 
@@ -135,18 +144,41 @@ describe('POST /api/payments/trigger-check', () => {
   })
 
   it.each([
-    ['PendingApproval', 409],
-    ['Released', 409],
-    ['None', 409],
-    ['InReview', 400],
-    ['ClosedNoPay', 400]
-  ])('does not release a period in state %s', async (state, status) => {
+    ['PendingApproval', 409, 'PENDING_APPROVAL'],
+    ['Released', 409, 'ALREADY_RELEASED'],
+    ['None', 409, 'NOT_SUBMITTED'],
+    ['InReview', 400, 'NOT_RELEASABLE'],
+    ['ClosedNoPay', 400, 'NOT_RELEASABLE'],
+    ['Rejected', 409, 'REJECTED'],
+    ['BelowThreshold', 400, 'BELOW_THRESHOLD'],
+    ['Reopened', 409, 'REOPENED']
+  ])('does not release a period in state %s, and names it with a stable code', async (state, status, code) => {
     escrow.getPeriod.mockResolvedValueOnce(period(state))
 
     const res = await trigger()
 
     expect(res.status).toBe(status)
+    expect(res.body.data.code).toBe(code)
     expect(db.createPayment).not.toHaveBeenCalled()
+    expect(escrow.release).not.toHaveBeenCalled()
+  })
+
+  it('answers 502 LEDGER_UNAVAILABLE, with nothing reserved or sent, when the free reads fail', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => undefined)
+    escrow.getPeriod.mockRejectedValueOnce(new Error('mirror node timeout'))
+    const res = await trigger()
+    expect(res.status).toBe(502)
+    expect(res.body.data).toEqual({ code: 'LEDGER_UNAVAILABLE' })
+    expect(typeof res.body.requestId).toBe('string')
+    expect(JSON.stringify(res.body)).not.toContain('mirror node timeout')
+    expect(db.createPayment).not.toHaveBeenCalled()
+    expect(escrow.release).not.toHaveBeenCalled()
+
+    db.getPayment.mockResolvedValueOnce({ id: 5, agreement_id: 1, status: 'failed', period_id: 9, audit_hash: AUDIT, batch_id: 9, score: 0.9 })
+    escrow.getPeriod.mockRejectedValueOnce(new Error('mirror node timeout'))
+    const again = await processPayment(5)
+    expect(again.status).toBe(502)
+    expect(again.body.data).toEqual({ code: 'LEDGER_UNAVAILABLE' })
     expect(escrow.release).not.toHaveBeenCalled()
   })
 
@@ -183,6 +215,7 @@ describe('POST /api/payments/trigger-check', () => {
     const res = await trigger()
 
     expect(res.status).toBe(502)
+    expect(res.body.data).toMatchObject({ paymentId: 1, code: 'TX_FAILED' })
     expect(db.markPaymentFailed).toHaveBeenCalledWith(1)
     expect(db.recordPaymentRelease).not.toHaveBeenCalled()
     expect(audit.publishAuditRecord).not.toHaveBeenCalled()
@@ -190,6 +223,44 @@ describe('POST /api/payments/trigger-check', () => {
 })
 
 describe('transaction id recorded before the release is sent', () => {
+  it('keeps the payment in processing when the release was sent but its outcome is not visible yet (never failed)', async () => {
+    escrow.release.mockImplementationOnce(async (_a: number, _p: number, onPrepared: (id: string) => Promise<void>) => {
+      await onPrepared(TX_ID)
+      throw new EscrowError('RECORD_PENDING', 'not on the Mirror Node yet')
+    })
+
+    const res = await trigger()
+
+    expect(res.status).toBe(202)
+    expect(res.body.data).toMatchObject({ paymentId: 1, transactionId: TX_ID, outcome: 'unknown' })
+    expect(db.markPaymentFailed).not.toHaveBeenCalled()
+    expect(db.recordPaymentRelease).not.toHaveBeenCalled()
+  })
+
+  it('marks the payment failed when the sent release failed on the ledger (receipt says so)', async () => {
+    escrow.release.mockImplementationOnce(async (_a: number, _p: number, onPrepared: (id: string) => Promise<void>) => {
+      await onPrepared(TX_ID)
+      throw new EscrowError('TX_FAILED', 'release failed on the ledger with status CONTRACT_REVERT_EXECUTED')
+    })
+
+    const res = await trigger()
+
+    expect(res.status).toBe(502)
+    expect(res.body.data).toMatchObject({ paymentId: 1, code: 'TX_FAILED' })
+    expect(db.markPaymentFailed).toHaveBeenCalledWith(1)
+  })
+
+  it('answers 409 WOULD_REVERT and sends nothing when the free simulation says the release reverts', async () => {
+    escrow.release.mockRejectedValueOnce(new EscrowError('WOULD_REVERT', 'would revert'))
+
+    const res = await trigger()
+
+    expect(res.status).toBe(409)
+    expect(res.body.data).toMatchObject({ code: 'WOULD_REVERT' })
+    expect(db.setPaymentTransactionId).not.toHaveBeenCalled()
+    expect(db.markPaymentFailed).toHaveBeenCalledWith(1)
+  })
+
   it('stores the transaction id on the payment before the release', async () => {
     const order: string[] = []
     db.setPaymentTransactionId.mockImplementationOnce(async () => { order.push('stored'); return true })

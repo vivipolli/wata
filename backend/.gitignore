@@ -15,8 +15,10 @@ coverage/
 *.db-shm
 *.db-wal
 
-# Test database files
-data/test-db.sqlite
-prisma/data/test-db.sqlite
+# Database files (test and local): never tracked, a guard refuses them (tracked-database)
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
 
 /src/generated/prisma

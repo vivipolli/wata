@@ -1,0 +1,22 @@
+/* Certificate screens: ledger and metadata fields. Long ids and hashes wrap instead of scrolling. */
+.cert-campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 12px 0 0; }
+.cert-campos > div { min-width: 0; display: grid; gap: 4px; align-content: start; }
+.cert-campos dt { font-size: 12px; font-weight: 600; color: var(--c-texto-2); }
+.cert-campos dd { margin: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.cert-campos.mono-v dd { font-family: var(--wata-font-dados); font-size: 13px; }
+.cert-campos .quebra { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 520px) { .cert-campos { grid-template-columns: minmax(0, 1fr); } }
+.cartao .cert-sub { font-size: 14px; font-weight: 600; margin: 24px 0 0; }
+.cert-nota { margin-top: 10px; }
+.link-externo { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; overflow-wrap: anywhere; }
+.link-externo:focus-visible { outline: 2px solid var(--c-acento); outline-offset: 2px; border-radius: 4px; }
+.cert-status { display: inline-flex; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; color: var(--c-estado-encerrado); border: 1px solid currentColor; }
+.cert-status.minted { color: var(--c-estado-liberado); background: var(--c-estado-liberado-fundo); }
+.cert-status.prepared, .cert-status.scheduled { color: var(--c-estado-pendente); background: var(--c-estado-pendente-fundo); }
+.cert-status.failed { color: var(--c-estado-rejeitado); background: var(--c-estado-rejeitado-fundo); }
+.cert-aviso { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--c-estado-rejeitado); background: var(--c-estado-rejeitado-fundo); color: var(--c-texto); font-size: 14px; overflow-wrap: anywhere; }
+.cert-mais { display: grid; justify-items: center; gap: 8px; margin-top: 16px; text-align: center; }
+.cert-campos .inteira { grid-column: 1 / -1; }
+.cert-tecnico { margin-top: 20px; border-top: 1px solid var(--c-linha); padding-top: 12px; }
+.cert-tecnico > summary { cursor: pointer; font-size: 14px; font-weight: 600; min-height: 24px; }
+.cert-tecnico > summary:focus-visible { outline: 2px solid var(--c-acento); outline-offset: 2px; border-radius: 4px; }

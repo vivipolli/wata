@@ -113,6 +113,13 @@ describe('measurement routes', () => {
     expect(db.getMeasurements).toHaveBeenCalledWith('00RJ24MC0010', new Date('2025-01-01'), new Date('2025-12-31'))
     expect((await request(app).get('/api/measurements?station=bad code').set('Authorization', `Bearer ${sign(2)}`)).status).toBe(400)
   })
+
+  it.each(['from=2025-02-31', 'to=2025-02-30', 'from=2025-01-01&from=2025-02-01'])('refuses a query date that is not one existing day (%s)', async (query) => {
+    db.getMeasurements.mockClear()
+    const res = await request(app).get(`/api/measurements?station=00RJ24MC0010&${query}`).set('Authorization', `Bearer ${sign(2)}`)
+    expect(res.status).toBe(400)
+    expect(db.getMeasurements).not.toHaveBeenCalled()
+  })
 })
 
 describe('parseCsv', () => {

@@ -5,19 +5,17 @@
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc",
-    "start": "npm run prisma:generate && npm run prisma:migrate:prod && node dist/server.js",
+    "start": "prisma migrate deploy && node dist/server.js",
     "start:dev": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "test": "jest",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
-    "prisma:migrate:prod": "DATABASE_URL=\"file:/tmp/wata.db\" prisma migrate deploy",
     "prisma:migrate:dev": "prisma migrate dev",
     "prisma:studio": "prisma studio",
-    "prepare": "prisma generate",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "postinstall": "npm run build && npm run prisma:generate && npm run prisma:migrate:prod",
+    "postinstall": "prisma generate",
     "test:security": "jest -c jest.security.config.cjs",
     "user:promote-manager": "tsx src/scripts/promoteManager.ts"
   },
@@ -33,10 +31,7 @@
     "express-validator": "^7.2.1",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
-    "prisma": "^6.16.3",
-    "sqlite3": "^5.1.6",
-    "uuid": "^9.0.1",
-    "ws": "^8.14.2"
+    "prisma": "^6.16.3"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
@@ -46,10 +41,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.10.0",
     "@types/supertest": "^6.0.3",
-    "@types/uuid": "^9.0.7",
-    "@types/ws": "^8.5.10",
     "jest": "^30.1.3",
-    "nodemon": "^3.0.1",
     "supertest": "^7.1.4",
     "ts-jest": "^29.4.4",
     "tsx": "^4.6.0",
@@ -62,5 +54,9 @@
     "pes"
   ],
   "author": "W.A.T.A. Team",
-  "license": "MIT"
+  "license": "MIT",
+  "resolutions": {
+    "protobufjs": "8.8.1",
+    "@grpc/grpc-js": "1.13.7"
+  }
 }

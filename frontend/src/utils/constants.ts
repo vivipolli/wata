@@ -2,14 +2,6 @@
  * Application Constants
  */
 
-// API Configuration
-export const API_CONFIG = {
-  BASE_URL: (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:3001/api',
-  TIMEOUT: 10000,
-  RETRY_ATTEMPTS: 3,
-  RETRY_DELAY: 1000
-} as const
-
 // Water Quality Standards
 export const WATER_QUALITY = {
   TURBIDITY_THRESHOLD: 10, // NTU
@@ -77,8 +69,13 @@ export const GOVERNANCE_MODES = {
 export const USER_ROLES = {
   PRODUCER: 'PRODUCER',
   INVESTOR: 'INVESTOR',
-  // MANAGER: 'MANAGER',
+  // Operational role; never self-registered (the backend only accepts PRODUCER and INVESTOR on
+  // register), it is granted with the promote-manager script.
+  MANAGER: 'MANAGER',
 } as const
+
+// Roles a person may pick when creating an account.
+export const SELF_REGISTER_ROLES = [USER_ROLES.PRODUCER, USER_ROLES.INVESTOR] as const
 
 // Hedera Configuration
 export const HEDERA_EXPLORER_URLS = {

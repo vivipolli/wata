@@ -13,11 +13,9 @@ describe('Payment release claim', () => {
     await database.initialize()
     const prisma = getPrismaClient()
     await prisma.$transaction([
-      prisma.audit_records.deleteMany(),
       prisma.investments.deleteMany(),
       prisma.oracle_logs.deleteMany(),
       prisma.payments.deleteMany(),
-      prisma.readings.deleteMany(),
       prisma.batches.deleteMany(),
       prisma.agreements.deleteMany()
     ])

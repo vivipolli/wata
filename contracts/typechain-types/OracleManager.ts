@@ -26,6 +26,7 @@ import type {
 export interface OracleManagerInterface extends Interface {
   getFunction(
     nameOrSignature:
+      | "acceptOwnership"
       | "authorizeOracle"
       | "authorizedOracles"
       | "getAuthorizedOracles"
@@ -33,13 +34,23 @@ export interface OracleManagerInterface extends Interface {
       | "isAuthorizedOracle"
       | "oraclesList"
       | "owner"
+      | "pendingOwner"
+      | "proposeOwner"
       | "revokeOracle"
   ): FunctionFragment;
 
   getEvent(
-    nameOrSignatureOrTopic: "OracleAuthorized" | "OracleRevoked"
+    nameOrSignatureOrTopic:
+      | "OracleAuthorized"
+      | "OracleRevoked"
+      | "OwnershipProposed"
+      | "OwnershipTransferred"
   ): EventFragment;
 
+  encodeFunctionData(
+    functionFragment: "acceptOwnership",
+    values?: undefined
+  ): string;
   encodeFunctionData(
     functionFragment: "authorizeOracle",
     values: [AddressLike]
@@ -66,10 +77,22 @@ export interface OracleManagerInterface extends Interface {
   ): string;
   encodeFunctionData(functionFragment: "owner", values?: undefined): string;
   encodeFunctionData(
+    functionFragment: "pendingOwner",
+    values?: undefined
+  ): string;
+  encodeFunctionData(
+    functionFragment: "proposeOwner",
+    values: [AddressLike]
+  ): string;
+  encodeFunctionData(
     functionFragment: "revokeOracle",
     values: [AddressLike]
   ): string;
 
+  decodeFunctionResult(
+    functionFragment: "acceptOwnership",
+    data: BytesLike
+  ): Result;
   decodeFunctionResult(
     functionFragment: "authorizeOracle",
     data: BytesLike
@@ -96,6 +119,14 @@ export interface OracleManagerInterface extends Interface {
   ): Result;
   decodeFunctionResult(functionFragment: "owner", data: BytesLike): Result;
   decodeFunctionResult(
+    functionFragment: "pendingOwner",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
+    functionFragment: "proposeOwner",
+    data: BytesLike
+  ): Result;
+  decodeFunctionResult(
     functionFragment: "revokeOracle",
     data: BytesLike
   ): Result;
@@ -120,6 +151,35 @@ export namespace OracleRevokedEvent {
   export interface OutputObject {
     oracle: string;
     timestamp: bigint;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace OwnershipProposedEvent {
+  export type InputTuple = [
+    currentOwner: AddressLike,
+    proposedOwner: AddressLike
+  ];
+  export type OutputTuple = [currentOwner: string, proposedOwner: string];
+  export interface OutputObject {
+    currentOwner: string;
+    proposedOwner: string;
+  }
+  export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
+  export type Filter = TypedDeferredTopicFilter<Event>;
+  export type Log = TypedEventLog<Event>;
+  export type LogDescription = TypedLogDescription<Event>;
+}
+
+export namespace OwnershipTransferredEvent {
+  export type InputTuple = [previousOwner: AddressLike, newOwner: AddressLike];
+  export type OutputTuple = [previousOwner: string, newOwner: string];
+  export interface OutputObject {
+    previousOwner: string;
+    newOwner: string;
   }
   export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>;
   export type Filter = TypedDeferredTopicFilter<Event>;
@@ -170,6 +230,8 @@ export interface OracleManager extends BaseContract {
     event?: TCEvent
   ): Promise<this>;
 
+  acceptOwnership: TypedContractMethod<[], [void], "nonpayable">;
+
   authorizeOracle: TypedContractMethod<
     [oracle: AddressLike],
     [void],
@@ -196,6 +258,14 @@ export interface OracleManager extends BaseContract {
 
   owner: TypedContractMethod<[], [string], "view">;
 
+  pendingOwner: TypedContractMethod<[], [string], "view">;
+
+  proposeOwner: TypedContractMethod<
+    [newOwner: AddressLike],
+    [void],
+    "nonpayable"
+  >;
+
   revokeOracle: TypedContractMethod<
     [oracle: AddressLike],
     [void],
@@ -206,6 +276,9 @@ export interface OracleManager extends BaseContract {
     key: string | FunctionFragment
   ): T;
 
+  getFunction(
+    nameOrSignature: "acceptOwnership"
+  ): TypedContractMethod<[], [void], "nonpayable">;
   getFunction(
     nameOrSignature: "authorizeOracle"
   ): TypedContractMethod<[oracle: AddressLike], [void], "nonpayable">;
@@ -228,6 +301,12 @@ export interface OracleManager extends BaseContract {
     nameOrSignature: "owner"
   ): TypedContractMethod<[], [string], "view">;
   getFunction(
+    nameOrSignature: "pendingOwner"
+  ): TypedContractMethod<[], [string], "view">;
+  getFunction(
+    nameOrSignature: "proposeOwner"
+  ): TypedContractMethod<[newOwner: AddressLike], [void], "nonpayable">;
+  getFunction(
     nameOrSignature: "revokeOracle"
   ): TypedContractMethod<[oracle: AddressLike], [void], "nonpayable">;
 
@@ -244,6 +323,20 @@ export interface OracleManager extends BaseContract {
     OracleRevokedEvent.InputTuple,
     OracleRevokedEvent.OutputTuple,
     OracleRevokedEvent.OutputObject
+  >;
+  getEvent(
+    key: "OwnershipProposed"
+  ): TypedContractEvent<
+    OwnershipProposedEvent.InputTuple,
+    OwnershipProposedEvent.OutputTuple,
+    OwnershipProposedEvent.OutputObject
+  >;
+  getEvent(
+    key: "OwnershipTransferred"
+  ): TypedContractEvent<
+    OwnershipTransferredEvent.InputTuple,
+    OwnershipTransferredEvent.OutputTuple,
+    OwnershipTransferredEvent.OutputObject
   >;
 
   filters: {
@@ -267,6 +360,28 @@ export interface OracleManager extends BaseContract {
       OracleRevokedEvent.InputTuple,
       OracleRevokedEvent.OutputTuple,
       OracleRevokedEvent.OutputObject
+    >;
+
+    "OwnershipProposed(address,address)": TypedContractEvent<
+      OwnershipProposedEvent.InputTuple,
+      OwnershipProposedEvent.OutputTuple,
+      OwnershipProposedEvent.OutputObject
+    >;
+    OwnershipProposed: TypedContractEvent<
+      OwnershipProposedEvent.InputTuple,
+      OwnershipProposedEvent.OutputTuple,
+      OwnershipProposedEvent.OutputObject
+    >;
+
+    "OwnershipTransferred(address,address)": TypedContractEvent<
+      OwnershipTransferredEvent.InputTuple,
+      OwnershipTransferredEvent.OutputTuple,
+      OwnershipTransferredEvent.OutputObject
+    >;
+    OwnershipTransferred: TypedContractEvent<
+      OwnershipTransferredEvent.InputTuple,
+      OwnershipTransferredEvent.OutputTuple,
+      OwnershipTransferredEvent.OutputObject
     >;
   };
 }

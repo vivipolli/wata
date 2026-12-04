@@ -9,21 +9,37 @@ import { sha256HexToBytes32 } from '../utils/bytes32'
 export const ESCROW_ABI = [
   'function submitBatch(uint256 agreementId, uint256 periodId, bytes32 auditHash, uint8 score, uint16 scoreVersion)',
   'function release(uint256 agreementId, uint256 periodId)',
-  'function getAgreement(uint256 agreementId) view returns (tuple(address producer, address funder, uint256 periodAmount, uint8 scoreThreshold, uint8 mode, bool active, uint256 deposited, uint256 released, uint256 refunded, uint256 committed))',
+  'function getAgreement(uint256 agreementId) view returns (tuple(address producer, address funder, uint256 periodAmount, uint8 scoreThreshold, uint8 mode, bool active, uint256 deposited, uint256 released, uint256 refunded, uint256 committed, uint32 periodCount, uint32 periodsOpened))',
   'function getPeriod(uint256 agreementId, uint256 periodId) view returns (tuple(uint8 state, bytes32 auditHash, uint8 score, uint16 scoreVersion, address submitter, uint64 approvalDeadline))',
   // Signed by wallets, never by the server: the financial manager (approve, reject) and the funder (deposit)
-  'function approve(uint256 agreementId, uint256 periodId)',
-  'function reject(uint256 agreementId, uint256 periodId)',
+  // Both name the score the manager looked at (its audit hash): a score replaced meanwhile makes the call revert
+  'function approve(uint256 agreementId, uint256 periodId, bytes32 auditHash)',
+  'function reject(uint256 agreementId, uint256 periodId, bytes32 auditHash)',
   'function deposit(uint256 agreementId) payable',
+  // Signed by the producer's wallet: collects payouts the contract kept because the push failed
+  'function withdrawPending()',
+  // Anyone may move a HYBRID period whose approval deadline passed to review; the server's account sends it
+  'function expire(uint256 agreementId, uint256 periodId)',
+  // Admin calls (the CoorRe gate / 2-of-3 admin signs them); the server only encodes and simulates them
+  'function closeNoPay(uint256 agreementId, uint256 periodId)',
+  'function refund(uint256 agreementId, uint256 amount)',
+  'function setFunder(uint256 agreementId, address newFunder)',
+  'function deactivateAgreement(uint256 agreementId)',
+  'function admin() view returns (address)',
+  'function freeBalance(uint256 agreementId) view returns (uint256)',
   'event BatchSubmitted(uint256 indexed agreementId, uint256 indexed periodId, bytes32 auditHash, uint8 score, uint16 scoreVersion, uint8 state)',
   'event PeriodReleased(uint256 indexed agreementId, uint256 indexed periodId, address indexed producer, uint256 amount)',
   'event PayoutDeferred(address indexed to, uint256 amount)',
-  'event Deposited(uint256 indexed agreementId, address indexed funder, uint256 amount)'
+  'event Deposited(uint256 indexed agreementId, address indexed funder, uint256 amount)',
+  'event PeriodExpired(uint256 indexed agreementId, uint256 indexed periodId)',
+  // Custom errors, to name the reason of a simulated revert
+  'error NotAdmin()', 'error ZeroAddress()', 'error ZeroValue()', 'error AgreementNotFound()', 'error AgreementInactive()',
+  'error InvalidState()', 'error SameAccount()', 'error DeadlineNotReached()', 'error ExceedsFree()', 'error ContractPaused()'
 ]
 
 // Order must follow the Solidity enum declarations.
 export const GOVERNANCE_MODES = ['AUTO', 'HYBRID'] as const
-export const PERIOD_STATES = ['None', 'PendingApproval', 'Approved', 'Released', 'Rejected', 'InReview', 'ClosedNoPay'] as const
+export const PERIOD_STATES = ['None', 'PendingApproval', 'Approved', 'Released', 'Rejected', 'InReview', 'ClosedNoPay', 'BelowThreshold', 'Reopened'] as const
 
 export type GovernanceMode = typeof GOVERNANCE_MODES[number]
 export type PeriodState = typeof PERIOD_STATES[number]
@@ -50,12 +66,19 @@ export type OnPrepared = (transactionId: string) => Promise<void>
 /** Transport to the ledger. Production uses the Hedera SDK and Mirror Node; tests use a fake. */
 export interface EscrowLedger {
   execute(contractAddress: string, callData: string, onPrepared?: OnPrepared): Promise<ContractExecution>
-  query(contractAddress: string, callData: string): Promise<string>
-  // Outcome of an earlier transaction as recorded by the ledger; null when it is unknown
-  lookup(transactionId: string): Promise<ContractExecution | null>
+  // opts.from/gas simulate a write as that signer (free, Mirror Node); without them it is a plain read
+  query(contractAddress: string, callData: string, opts?: { from?: string; gas?: number }): Promise<string>
+  // Outcome of an earlier transaction as recorded by the ledger; null when it is unknown. Takes a
+  // Hedera transaction id or the 32-byte hash of an Ethereum transaction; the result always
+  // carries the Hedera transaction id.
+  lookup(reference: string): Promise<ContractExecution | null>
 }
 
-export type EscrowErrorCode = 'INVALID_INPUT' | 'TX_FAILED' | 'MISSING_EVENT' | 'MISSING_HASH'
+// NOT_ETHEREUM_TX: the record a 32-byte hash resolves to is not an Ethereum (wallet) transaction
+// INVALID_STATE: the contract returned an enum value this code does not know (never mapped to undefined)
+export type EscrowErrorCode = 'INVALID_INPUT' | 'TX_FAILED' | 'MISSING_EVENT' | 'MISSING_HASH' | 'NOT_ETHEREUM_TX' | 'INVALID_STATE'
+  // Free simulation said the call reverts / could not run (nothing sent); sent but not on the Mirror Node yet
+  | 'WOULD_REVERT' | 'PREFLIGHT_UNAVAILABLE' | 'RECORD_PENDING'
 
 export class EscrowError extends Error {
   constructor(public readonly code: EscrowErrorCode, message: string) {
@@ -63,6 +86,17 @@ export class EscrowError extends Error {
     this.name = 'EscrowError'
   }
 }
+
+// The contract's enums decode to small integers; an index outside the known list is a contract or
+// ABI mismatch and must stop the caller, not become `undefined` in a response or a decision.
+function enumAt<T extends string>(values: readonly T[], raw: unknown, label: string): T {
+  const index = Number(raw)
+  const value = Number.isInteger(index) ? values[index] : undefined
+  if (value === undefined) throw new EscrowError('INVALID_STATE', `Unknown ${label} ${String(raw)} returned by the escrow contract`)
+  return value
+}
+export const governanceModeAt = (raw: unknown): GovernanceMode => enumAt(GOVERNANCE_MODES, raw, 'governance mode')
+export const periodStateAt = (raw: unknown): PeriodState => enumAt(PERIOD_STATES, raw, 'period state')
 
 export interface SubmitBatchInput {
   agreementId: number
@@ -102,6 +136,21 @@ export type DepositLookup =
 
 export type WalletCall = 'approve' | 'reject' | 'deposit'
 
+/** Escrow calls only the admin can make. The server encodes and simulates them; the admin signs and sends. */
+export type AdminCall =
+  | { function: 'closeNoPay'; agreementId: number; periodId: number }
+  | { function: 'refund'; agreementId: number; amount: string }
+  | { function: 'setFunder'; agreementId: number; newFunder: string }
+  | { function: 'deactivateAgreement'; agreementId: number }
+
+export interface ExpireResult {
+  transactionId: string
+  transactionHash: string | null
+}
+
+/** Ledger outcome of a transaction the server prepared earlier. */
+export type TransactionOutcome = { status: 'not_found' } | { status: 'failed'; ledgerStatus: string } | { status: 'success'; transactionHash: string | null }
+
 export interface EscrowAgreement {
   producer: string
   funder: string
@@ -113,6 +162,9 @@ export interface EscrowAgreement {
   released: string
   refunded: string
   committed: string
+  // Periods the agreement may open, and how many it has opened
+  periodCount: number
+  periodsOpened: number
 }
 
 export interface EscrowPeriod {
@@ -124,6 +176,9 @@ export interface EscrowPeriod {
   // Unix seconds; 0 when no approval is pending
   approvalDeadline: number
 }
+
+// Same gas cap the server uses for its own escrow calls (hedera.ts ESCROW_EXECUTE_GAS); a cap, not a charge
+const SIMULATION_GAS = 300000
 
 function requireUint(value: number, max: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 0 || value > max) {
@@ -144,14 +199,21 @@ export class EscrowService {
   }
 
   /** Call data for a wallet to sign and send; the server never sends these calls itself. */
-  encodeCall(name: WalletCall, agreementId: number, periodId?: number): string {
+  encodeCall(name: WalletCall, agreementId: number, periodId?: number, auditHash?: string): string {
     requireUint(agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
     if (name === 'deposit') return this.iface.encodeFunctionData('deposit', [agreementId])
     requireUint(periodId as number, Number.MAX_SAFE_INTEGER, 'periodId')
-    return this.iface.encodeFunctionData(name, [agreementId, periodId])
+    // approve and reject name the score they decide on; the digest is the same one submitBatch stored
+    if (auditHash === undefined) throw new EscrowError('INVALID_INPUT', `${name} needs the audit hash of the score being decided`)
+    return this.iface.encodeFunctionData(name, [agreementId, periodId, sha256HexToBytes32(auditHash)])
   }
 
-  /** Reads a deposit sent by a funder's wallet from the ledger record. */
+  /** Call data of withdrawPending() for the producer's wallet; the server never sends it. */
+  encodeWithdrawPending(): string {
+    return this.iface.encodeFunctionData('withdrawPending', [])
+  }
+
+  /** Reads a deposit sent by a funder's wallet from the ledger record (Hedera transaction id or Ethereum hash). */
   async findDeposit(transactionId: string, agreementId: number): Promise<DepositLookup> {
     requireUint(agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
     const execution = await this.ledger.lookup(transactionId)
@@ -173,7 +235,7 @@ export class EscrowService {
     }
   }
 
-  async submitBatch(input: SubmitBatchInput): Promise<SubmitBatchResult> {
+  async submitBatch(input: SubmitBatchInput, onPrepared?: OnPrepared): Promise<SubmitBatchResult> {
     requireUint(input.agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
     requireUint(input.periodId, Number.MAX_SAFE_INTEGER, 'periodId')
     requireUint(input.score, 100, 'score')
@@ -188,7 +250,7 @@ export class EscrowService {
     const data = this.iface.encodeFunctionData('submitBatch', [
       input.agreementId, input.periodId, auditHash, input.score, input.scoreVersion
     ])
-    const execution = await this.executeOrFail(data, 'submitBatch')
+    const execution = await this.executeOrFail(data, 'submitBatch', onPrepared)
 
     const event = this.findEvent(execution, 'BatchSubmitted', e =>
       e.args.agreementId === BigInt(input.agreementId) && e.args.periodId === BigInt(input.periodId))
@@ -198,7 +260,7 @@ export class EscrowService {
     return {
       transactionId: execution.transactionId,
       transactionHash: execution.transactionHash,
-      state: PERIOD_STATES[Number(event.args.state)]
+      state: periodStateAt(event.args.state)
     }
   }
 
@@ -247,6 +309,77 @@ export class EscrowService {
     }
   }
 
+  /**
+   * Moves a HYBRID period whose approval deadline passed to InReview. Anyone may call it on-chain; here the
+   * server's account sends it after the free simulation. onPrepared gets the transaction id before sending.
+   */
+  async expire(agreementId: number, periodId: number, onPrepared?: OnPrepared): Promise<ExpireResult> {
+    requireUint(agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
+    requireUint(periodId, Number.MAX_SAFE_INTEGER, 'periodId')
+    const data = this.iface.encodeFunctionData('expire', [agreementId, periodId])
+    const execution = await this.executeOrFail(data, 'expire', onPrepared)
+    const event = this.findEvent(execution, 'PeriodExpired', e =>
+      e.args.agreementId === BigInt(agreementId) && e.args.periodId === BigInt(periodId))
+    if (!event) throw new EscrowError('MISSING_EVENT', `expire(${agreementId}, ${periodId}) has no PeriodExpired event from the escrow contract`)
+    return { transactionId: execution.transactionId, transactionHash: execution.transactionHash }
+  }
+
+  /** Recorded outcome of an earlier transaction (Mirror Node), without interpreting its events. */
+  async transactionOutcome(transactionId: string): Promise<TransactionOutcome> {
+    const execution = await this.ledger.lookup(transactionId)
+    if (!execution) return { status: 'not_found' }
+    if (execution.status !== 'SUCCESS') return { status: 'failed', ledgerStatus: execution.status }
+    return { status: 'success', transactionHash: execution.transactionHash }
+  }
+
+  /** Call data of an admin-only call. Arguments follow the Solidity order. */
+  encodeAdminCall(call: AdminCall): { args: Record<string, string | number>; callData: string } {
+    requireUint(call.agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
+    switch (call.function) {
+      case 'closeNoPay':
+        requireUint(call.periodId, Number.MAX_SAFE_INTEGER, 'periodId')
+        return { args: { agreementId: call.agreementId, periodId: call.periodId }, callData: this.iface.encodeFunctionData('closeNoPay', [call.agreementId, call.periodId]) }
+      case 'refund':
+        if (!/^[1-9]\d{0,30}$/.test(call.amount)) throw new EscrowError('INVALID_INPUT', 'amount must be a positive integer in tinybar')
+        return { args: { agreementId: call.agreementId, amount: call.amount }, callData: this.iface.encodeFunctionData('refund', [call.agreementId, BigInt(call.amount)]) }
+      case 'setFunder':
+        if (!/^0x[0-9a-fA-F]{40}$/.test(call.newFunder)) throw new EscrowError('INVALID_INPUT', 'newFunder must be an EVM address')
+        return { args: { agreementId: call.agreementId, newFunder: call.newFunder.toLowerCase() }, callData: this.iface.encodeFunctionData('setFunder', [call.agreementId, call.newFunder]) }
+      case 'deactivateAgreement':
+        return { args: { agreementId: call.agreementId }, callData: this.iface.encodeFunctionData('deactivateAgreement', [call.agreementId]) }
+    }
+  }
+
+  /**
+   * Free simulation of a call as the given signer (Mirror Node). Returns null when it would succeed, or the
+   * name of the custom error it reverts with ('unknown' when the revert data names none). Nothing is sent.
+   */
+  async simulateAs(from: string, callData: string): Promise<string | null> {
+    try {
+      await this.ledger.query(this.address, callData, { from, gas: SIMULATION_GAS })
+      return null
+    } catch (error) {
+      const revertData = (error as { code?: string; revertData?: string })?.code === 'REVERTED' ? (error as { revertData?: string }).revertData : undefined
+      if ((error as { code?: string })?.code !== 'REVERTED') throw error
+      if (!revertData) return 'unknown'
+      const parsed = this.iface.parseError(revertData)
+      return parsed?.name ?? 'unknown'
+    }
+  }
+
+  /** Current admin of the escrow (the account that must sign admin calls). */
+  async getAdmin(): Promise<string> {
+    const result = await this.ledger.query(this.address, this.iface.encodeFunctionData('admin', []))
+    return String(this.iface.decodeFunctionResult('admin', result)[0]).toLowerCase()
+  }
+
+  /** Uncommitted balance of an agreement, in tinybar. */
+  async freeBalance(agreementId: number): Promise<string> {
+    requireUint(agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
+    const result = await this.ledger.query(this.address, this.iface.encodeFunctionData('freeBalance', [agreementId]))
+    return (this.iface.decodeFunctionResult('freeBalance', result)[0] as bigint).toString()
+  }
+
   async getAgreement(agreementId: number): Promise<EscrowAgreement> {
     requireUint(agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
     const [a] = await this.read('getAgreement', [agreementId])
@@ -255,12 +388,14 @@ export class EscrowService {
       funder: String(a.funder).toLowerCase(),
       periodAmount: a.periodAmount.toString(),
       scoreThreshold: Number(a.scoreThreshold),
-      mode: GOVERNANCE_MODES[Number(a.mode)],
+      mode: governanceModeAt(a.mode),
       active: a.active,
       deposited: a.deposited.toString(),
       released: a.released.toString(),
       refunded: a.refunded.toString(),
-      committed: a.committed.toString()
+      committed: a.committed.toString(),
+      periodCount: Number(a.periodCount),
+      periodsOpened: Number(a.periodsOpened)
     }
   }
 
@@ -269,7 +404,7 @@ export class EscrowService {
     requireUint(periodId, Number.MAX_SAFE_INTEGER, 'periodId')
     const [p] = await this.read('getPeriod', [agreementId, periodId])
     return {
-      state: PERIOD_STATES[Number(p.state)],
+      state: periodStateAt(p.state),
       auditHash: String(p.auditHash).slice(2),
       score: Number(p.score),
       scoreVersion: Number(p.scoreVersion),

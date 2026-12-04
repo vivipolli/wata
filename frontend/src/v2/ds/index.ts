@@ -1,0 +1,26 @@
+/* W.A.T.A. design system: public surface. */
+export * from './movimento';
+export * from './prefs';
+export * from './i18n';
+export { Icone, IconeVidro, type IconeId, type IconeRef, type IconeVidroId } from './Icone';
+export { Botao, type VarianteBotao } from './Botao';
+export { Campo } from './Campo';
+export { Seletor, type Opcao } from './Seletor';
+export { Abas, idAba, idPainel, type Aba } from './Abas';
+export { Cartao, useReflexo } from './Cartao';
+export { Tabela, type Coluna } from './Tabela';
+export { SeloEstado, ESTADOS, ESTADOS_FINAIS_SEM_PAGAMENTO, type EstadoPeriodo } from './SeloEstado';
+export { Modal } from './Modal';
+export { ProvedorAvisos, useAviso } from './Avisos';
+export { Dica } from './Dica';
+export { Progresso, PassosTransacao, Esqueleto, type PassoTx } from './Progresso';
+export { EstadoVisual } from './Estados';
+export { Hash, encurtar } from './Hash';
+export { ConexaoCarteira, type EstadoCarteira } from './Carteira';
+export { CertificadoNFT, type DadosCertificado } from './CertificadoNFT';
+export { LinhaDoTempoAcordo, type PeriodoLinha } from './LinhaDoTempoAcordo';
+export { SerieTemporal, type Serie } from './graficos/SerieTemporal';
+export { MedidorScore } from './graficos/MedidorScore';
+export { ColunasPeriodos } from './graficos/ColunasPeriodos';
+export { MapaEstacoes, type EstacaoMapa } from './graficos/MapaEstacoes';
+export { SankeyFluvial, type Ramo } from './graficos/SankeyFluvial';

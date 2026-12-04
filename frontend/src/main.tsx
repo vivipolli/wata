@@ -1,18 +1,11 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Buffer } from 'buffer'
-import './index.css'
 import App from './App'
+import { BASE, SO_DEMO } from './config/ambiente'
+import { restaurarRota } from './config/rotaPages'
 
-// Declare Buffer on window for TypeScript
-declare global {
-  interface Window {
-    Buffer: typeof Buffer
-  }
-}
-
-// Polyfill Buffer for browser compatibility
-window.Buffer = Buffer
+// Demo-only build on GitHub Pages: an address opened directly arrives as <base>?rota=..., restored here
+if (SO_DEMO) restaurarRota(BASE, window.location, url => window.history.replaceState(null, '', url))
 
 const rootElement = document.getElementById('root')
 if (!rootElement) {

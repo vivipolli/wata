@@ -1,0 +1,12 @@
+/* Manager approvals */
+.gestor-lista { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.gestor-item { display: flex; flex-wrap: wrap; gap: 12px 20px; justify-content: space-between; align-items: center; padding: 14px 16px; border: 1px solid var(--c-linha); border-radius: 14px; }
+.gestor-info { display: grid; gap: 4px; min-width: 0; }
+.gestor-acoes { display: flex; gap: 10px; flex-wrap: wrap; }
+.gestor-aviso { padding: 10px 14px; border-radius: 12px; border: 1px solid var(--c-linha-forte); }
+.gestor-doc { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; }
+.gestor-doc dt { color: var(--c-texto-2); }
+.gestor-doc dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 420px) { .gestor-doc { grid-template-columns: minmax(0, 1fr); } .gestor-acoes { width: 100%; } .gestor-acoes > * { flex: 1; } }
+/* Expired approval window: text and border, never colour alone */
+.rotulo-vencido { display: inline-flex; width: fit-content; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--c-estado-rejeitado); color: var(--c-texto); background: var(--c-estado-rejeitado-fundo); }

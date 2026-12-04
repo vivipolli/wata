@@ -1,5 +1,7 @@
 import { PrismaClient } from '@prisma/client'
 import type { MeasurementInput } from '../../score/measurements'
+import { isUniqueViolation } from '../../utils/prismaErrors'
+import { WalletAddressError } from '../walletAddress'
 
 declare global {
   // eslint-disable-next-line no-var
@@ -22,12 +24,10 @@ const getPrismaClient = () => {
 import type {
   Prisma,
   agreements,
-  readings,
   payments,
   batches,
   oracle_logs,
   investments,
-  audit_records,
   users
 } from '@prisma/client'
 
@@ -43,17 +43,12 @@ export interface AgreementData {
   // Escrow v3 terms: decimal string in the contract's native unit, threshold 1-100
   periodAmount?: string | null
   scoreThreshold?: number | null
+  // Periods the agreement may open (escrow v3.2, 1 to 1000)
+  periodCount?: number | null
   governanceMode?: 'AUTO' | 'HYBRID'
   stationCode?: string | null
-}
-
-export interface ReadingData {
-  agreementId: number
-  turbidityNtu: number
-  locationLat?: number
-  locationLng?: number
-  isSimulated: boolean
-  auditHash?: string
+  // Funder the admin fixes on-chain in createAgreement; link-onchain requires the chain to match it
+  funderAddress?: string | null
 }
 
 export interface PaymentData {
@@ -74,22 +69,6 @@ export interface PaymentData {
   onchainState?: string | null
 }
 
-export interface BatchData {
-  agreementId: number
-  auditHash: string
-  oracleSignature?: string | null
-  score: number
-  readingsCount: number
-  averageTurbidity: number
-  medianTurbidity?: number | null
-  outliersDetected?: number | null
-  validationStatus?: 'pending' | 'validated' | 'rejected'
-  oracleAddress?: string | null
-  hcsTransactionId?: string | null
-  hfsFileId?: string | null
-  submittedAt?: Date | null
-}
-
 export interface OracleLogData {
   batchId: number
   action: string
@@ -104,6 +83,8 @@ export interface UserData {
   password: string
   role: string
   address?: string | null
+  // Only trusted code (seed and local scripts that hold the account key) sets this; HTTP never does
+  addressVerifiedAt?: Date | null
   isActive: boolean
   lastLogin?: Date | null
   createdAt?: Date
@@ -116,6 +97,11 @@ export class PrismaDatabase {
 
   constructor() {
     this.prisma = getPrismaClient()
+  }
+
+  // Health probe: a trivial query that fails when the database is unreachable or broken.
+  async ping(): Promise<void> {
+    await this.prisma.$queryRaw`SELECT 1`
   }
 
   async initialize(): Promise<void> {
@@ -135,8 +121,10 @@ export class PrismaDatabase {
         duration_days: data.durationDays ?? null,
         period_amount: data.periodAmount ?? null,
         score_threshold: data.scoreThreshold ?? null,
+        period_count: data.periodCount ?? null,
         governance_mode: data.governanceMode ?? 'AUTO',
-        station_code: data.stationCode ?? null
+        station_code: data.stationCode ?? null,
+        investor_address: data.funderAddress ?? null
       }
     })
     return agreement.id
@@ -169,6 +157,11 @@ export class PrismaDatabase {
     return count === 1
   }
 
+  /** Funder of a linked agreement, copied from the chain after the admin changed it (setFunder). */
+  async updateAgreementFunder(id: number, funderAddress: string): Promise<void> {
+    await this.prisma.agreements.update({ where: { id }, data: { investor_address: funderAddress.toLowerCase() } })
+  }
+
   async updateAgreementTransactionId(id: number, transactionId: string): Promise<void> {
     await this.prisma.agreements.update({
       where: { id },
@@ -187,76 +180,6 @@ export class PrismaDatabase {
     return this.prisma.agreements.findMany({
       where: { producer_address: producerAddress, is_active: true },
       orderBy: { created_at: 'desc' }
-    })
-  }
-
-  async createReading(data: ReadingData): Promise<number> {
-    const reading = await this.prisma.readings.create({
-      data: {
-        agreement_id: data.agreementId,
-        turbidity_ntu: data.turbidityNtu,
-        location_lat: data.locationLat ?? null,
-        location_lng: data.locationLng ?? null,
-        is_simulated: data.isSimulated,
-        audit_hash: data.auditHash ?? null
-      }
-    })
-    return reading.id
-  }
-
-  async getReadingsByAgreement(agreementId: number, limit = 50): Promise<readings[]> {
-    return this.prisma.readings.findMany({
-      where: { agreement_id: agreementId },
-      orderBy: { timestamp: 'desc' },
-      take: limit
-    })
-  }
-
-  async getRecentReadings(limit = 100): Promise<(readings & { agreement: { id: number; agreement_hash: string; producer_name: string; producer_address: string; created_at: Date } })[]> {
-    return this.prisma.readings.findMany({
-      include: { 
-        agreement: {
-          select: {
-            id: true,
-            producer_name: true,
-            producer_address: true,
-            agreement_hash: true,
-            created_at: true
-          }
-        }
-      },
-      orderBy: { timestamp: 'desc' },
-      take: limit
-    })
-  }
-
-  async getReadingsForValidation(agreementId: number, cutoffDate: Date): Promise<readings[]> {
-    return this.prisma.readings.findMany({
-      where: {
-        agreement_id: agreementId,
-        timestamp: { gte: cutoffDate },
-        is_validated: false
-      },
-      orderBy: { timestamp: 'asc' }
-    })
-  }
-
-  async countReadingsForAgreement(agreementId: number): Promise<number> {
-    return this.prisma.readings.count({ where: { agreement_id: agreementId } })
-  }
-
-  async countValidatedReadingsForAgreement(agreementId: number): Promise<number> {
-    return this.prisma.readings.count({ where: { agreement_id: agreementId, is_validated: true } })
-  }
-
-  async markReadingsAsValidated(batchId: number, readingIds: number[]): Promise<void> {
-    if (readingIds.length === 0) return
-    await this.prisma.readings.updateMany({
-      where: { id: { in: readingIds } },
-      data: {
-        is_validated: true,
-        batch_id: batchId
-      }
     })
   }
 
@@ -409,32 +332,6 @@ export class PrismaDatabase {
     })
   }
 
-  async createBatch(data: BatchData): Promise<number> {
-    const batch = await this.prisma.batches.create({
-      data: {
-        agreement_id: data.agreementId,
-        audit_hash: data.auditHash,
-        oracle_signature: data.oracleSignature ?? null,
-        score: data.score,
-        readings_count: data.readingsCount,
-        average_turbidity: data.averageTurbidity,
-        median_turbidity: data.medianTurbidity ?? null,
-        outliers_detected: data.outliersDetected ?? 0,
-        validation_status: data.validationStatus ?? 'pending',
-        oracle_address: data.oracleAddress ?? null,
-        hcs_transaction_id: data.hcsTransactionId ?? null,
-        hfs_file_id: data.hfsFileId ?? null,
-        submitted_at: data.submittedAt ?? null
-      }
-    })
-    return batch.id
-  }
-
-  /**
-   * Reserves the batch of a measurement-based score period. In one transaction: a period overlapping
-   * another period of the agreement is refused, except the same unsubmitted period (same audit hash),
-   * which is resumed so a failed submission can be retried.
-   */
   async reserveScoreBatch(data: {
     agreementId: number; auditHash: string; score: number; readingsCount: number
     periodStart: Date; periodEnd: Date; scoreVersion: number; auditDocument: string
@@ -501,9 +398,10 @@ export class PrismaDatabase {
     })
   }
 
+  // Batches scored but not yet submitted to the escrow (the per-period oracle stores them as 'validated')
   async getPendingBatches(): Promise<batches[]> {
     return this.prisma.batches.findMany({
-      where: { validation_status: 'pending' },
+      where: { validation_status: { not: 'submitted' } },
       orderBy: { created_at: 'asc' }
     })
   }
@@ -539,38 +437,6 @@ export class PrismaDatabase {
     return this.prisma.oracle_logs.findFirst({
       where: { batch_id: batchId, action },
       orderBy: { timestamp: 'desc' }
-    })
-  }
-
-  async getWeeklyReadings(agreementId: number, weekStart: Date, weekEnd: Date): Promise<readings[]> {
-    return this.prisma.readings.findMany({
-      where: {
-        agreement_id: agreementId,
-        timestamp: {
-          gte: weekStart,
-          lte: weekEnd
-        }
-      },
-      orderBy: { timestamp: 'asc' }
-    })
-  }
-
-  async getAgreementsWithRecentActivity(days = 7): Promise<agreements[]> {
-    const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - days)
-
-    return this.prisma.agreements.findMany({
-      where: {
-        is_active: true,
-        readings: {
-          some: {
-            timestamp: {
-              gte: cutoff
-            }
-          }
-        }
-      },
-      orderBy: { created_at: 'desc' }
     })
   }
 
@@ -614,6 +480,32 @@ export class PrismaDatabase {
     await this.prisma.investments.delete({ where: { id: investmentId } })
   }
 
+  /** Stores a prepared decision document; the same document (same evidence hash) is stored once. */
+  async saveDecisionDocument(data: { agreementId: number; onchainAgreementId: number; periodId: number; verdict: string; delegate: string; mandateId: string; gate: string; evidenceHash: string; documentJson: string; createdBy: number }) {
+    return this.prisma.decision_documents.upsert({
+      where: { evidence_hash: data.evidenceHash },
+      update: {},
+      create: {
+        agreement_id: data.agreementId, onchain_agreement_id: data.onchainAgreementId, period_id: data.periodId, verdict: data.verdict,
+        delegate: data.delegate, mandate_id: data.mandateId, gate: data.gate, evidence_hash: data.evidenceHash,
+        document_json: data.documentJson, created_by: data.createdBy
+      }
+    })
+  }
+
+  async getDecisionDocument(evidenceHash: string) {
+    return this.prisma.decision_documents.findUnique({ where: { evidence_hash: evidenceHash } })
+  }
+
+  /** prepared -> anchored or failed, recording the transaction that settled it. Returns false if it was not prepared. */
+  async settleDecisionDocument(evidenceHash: string, data: { status: 'anchored' | 'failed'; transactionHash: string; executedOnEscrow?: boolean }): Promise<boolean> {
+    const { count } = await this.prisma.decision_documents.updateMany({
+      where: { evidence_hash: evidenceHash, status: 'prepared' },
+      data: { status: data.status, transaction_hash: data.transactionHash, executed_on_escrow: data.executedOnEscrow ?? null, anchored_at: data.status === 'anchored' ? new Date() : null }
+    })
+    return count === 1
+  }
+
   async createCertificate(data: { paymentId: number; metadataJson: string; metadataSha256: string }): Promise<number> {
     const certificate = await this.prisma.certificates.create({
       data: { payment_id: data.paymentId, metadata_json: data.metadataJson, metadata_sha256: data.metadataSha256 }
@@ -627,6 +519,28 @@ export class PrismaDatabase {
 
   async getCertificateByPayment(paymentId: number) {
     return this.prisma.certificates.findUnique({ where: { payment_id: paymentId } })
+  }
+
+  /** Parties of every agreement, for access checks that compare addresses without case. */
+  async listAgreementParties(): Promise<{ id: number; producer_address: string; investor_address: string | null }[]> {
+    return this.prisma.agreements.findMany({ select: { id: true, producer_address: true, investor_address: true } })
+  }
+
+  /**
+   * One page of certificates with the payment, its agreement and scored batch, newest first.
+   * agreementIds null means every agreement; an empty list means none. beforeId is the cursor:
+   * only certificates with a lower id are returned.
+   */
+  async listCertificatesWithPayment(input: { agreementIds: number[] | null; beforeId?: number; take: number }) {
+    return this.prisma.certificates.findMany({
+      where: {
+        ...(input.beforeId != null ? { id: { lt: input.beforeId } } : {}),
+        ...(input.agreementIds != null ? { payment: { agreement_id: { in: input.agreementIds } } } : {})
+      },
+      include: { payment: { include: { agreement: true, batch: true } } },
+      orderBy: { id: 'desc' },
+      take: input.take
+    })
   }
 
   /** prepared or failed -> scheduled. Returns false if the certificate was not in one of those states. */
@@ -650,6 +564,36 @@ export class PrismaDatabase {
     const { count } = await this.prisma.certificates.updateMany({
       where: { id, status: 'scheduled', schedule_id: scheduleId },
       data: { status: 'minted', serial_number: data.serialNumber, mint_transaction_hash: data.mintTransactionHash, minted_at: new Date() }
+    })
+    return count === 1
+  }
+
+  /**
+   * Fixes the expiration of the mint schedule before it is sent (prepared or failed only). A retry after a crash
+   * reuses it, so the ledger sees an identical schedule and returns the one already created.
+   */
+  async setCertificateScheduleExpiry(id: number, expiresAt: Date): Promise<boolean> {
+    const { count } = await this.prisma.certificates.updateMany({
+      where: { id, status: { in: ['prepared', 'failed'] } },
+      data: { schedule_expires_at: expiresAt }
+    })
+    return count === 1
+  }
+
+  /** Records the transfer transaction id of a minted certificate before it is sent. */
+  async setCertificateDeliveryTransaction(id: number, transactionId: string): Promise<boolean> {
+    const { count } = await this.prisma.certificates.updateMany({
+      where: { id, status: 'minted', delivered_at: null },
+      data: { delivery_transaction_id: transactionId }
+    })
+    return count === 1
+  }
+
+  /** minted and not yet delivered -> delivered (the ledger shows the producer owns the serial). */
+  async markCertificateDelivered(id: number, transactionId: string | null): Promise<boolean> {
+    const { count } = await this.prisma.certificates.updateMany({
+      where: { id, status: 'minted', delivered_at: null },
+      data: { delivered_at: new Date(), ...(transactionId ? { delivery_transaction_id: transactionId } : {}) }
     })
     return count === 1
   }
@@ -702,44 +646,6 @@ export class PrismaDatabase {
     return this.prisma.investments.findUnique({ where: { id: investmentId } })
   }
 
-  async createAuditRecord(data: {
-    agreementId: number
-    batchId?: number | null
-    auditHash: string
-    score?: number | null
-    transactionHash?: string | null
-    producerAddress?: string | null
-    investorAddress?: string | null
-    hcsTransactionId?: string | null
-    hfsFileId?: string | null
-  }): Promise<number> {
-    const record = await this.prisma.audit_records.create({
-      data: {
-        agreement_id: data.agreementId,
-        batch_id: data.batchId ?? null,
-        audit_hash: data.auditHash,
-        score: data.score ?? null,
-        transaction_hash: data.transactionHash ?? null,
-        producer_address: data.producerAddress ?? null,
-        investor_address: data.investorAddress ?? null,
-        hcs_transaction_id: data.hcsTransactionId ?? null,
-        hfs_file_id: data.hfsFileId ?? null
-      }
-    })
-    return record.id
-  }
-
-  async getAuditRecordsByAgreement(agreementId: number): Promise<audit_records[]> {
-    return this.prisma.audit_records.findMany({
-      where: { agreement_id: agreementId },
-      orderBy: { timestamp: 'desc' }
-    })
-  }
-
-  async getAuditRecord(auditId: number): Promise<audit_records | null> {
-    return this.prisma.audit_records.findUnique({ where: { id: auditId } })
-  }
-
   async createUser(data: UserData): Promise<number> {
     const user = await this.prisma.users.create({
       data: {
@@ -747,7 +653,8 @@ export class PrismaDatabase {
         name: data.name,
         password: data.password,
         role: data.role,
-        address: data.address ?? null,
+        address: data.address ? data.address.toLowerCase() : null,
+        address_verified_at: data.address ? data.addressVerifiedAt ?? null : null,
         is_active: data.isActive,
         last_login: data.lastLogin ?? null
       }
@@ -770,22 +677,111 @@ export class PrismaDatabase {
     })
   }
 
-  async updateUserPassword(id: number, hashedPassword: string): Promise<void> {
+  // Also stamps password_changed_at: every token issued before it stops working (middleware/auth.ts)
+  async updateUserPassword(id: number, hashedPassword: string, changedAt: Date = new Date()): Promise<void> {
     await this.prisma.users.update({
       where: { id },
       data: {
         password: hashedPassword,
-        updated_at: new Date()
+        password_changed_at: changedAt,
+        updated_at: changedAt
       }
     })
   }
 
-  async updateUserAddress(id: number, address: string): Promise<void> {
-    await this.prisma.users.update({
-      where: { id },
-      data: {
-        address,
-        updated_at: new Date()
+  // Refresh sessions (services/refreshSessions.ts holds the rules; these are the storage operations)
+  async createRefreshSession(input: { jti: string; familyId: string; userId: number; expiresAt: Date }): Promise<void> {
+    await this.prisma.refresh_sessions.create({
+      data: { jti: input.jti, family_id: input.familyId, user_id: input.userId, expires_at: input.expiresAt }
+    })
+  }
+
+  /**
+   * Consumes a refresh token and records its successor in one transaction. Only an unrotated, unrevoked,
+   * unexpired row is consumed (conditional update, so two requests with the same token cannot both win);
+   * otherwise the row as stored is returned for the caller to classify.
+   */
+  async rotateRefreshSession(input: { jti: string; next: { jti: string; expiresAt: Date }; now: Date }) {
+    return this.prisma.$transaction(async (tx) => {
+      const consumed = await tx.refresh_sessions.updateMany({
+        where: { jti: input.jti, rotated_at: null, revoked_at: null, expires_at: { gt: input.now } },
+        data: { rotated_at: input.now }
+      })
+      const row = await tx.refresh_sessions.findUnique({ where: { jti: input.jti } })
+      if (consumed.count === 1 && row) {
+        await tx.refresh_sessions.create({
+          data: { jti: input.next.jti, family_id: row.family_id, user_id: row.user_id, expires_at: input.next.expiresAt }
+        })
+        return { rotated: true as const, row }
+      }
+      return { rotated: false as const, row }
+    })
+  }
+
+  async revokeRefreshFamily(familyId: string, reason: string, now: Date): Promise<number> {
+    const r = await this.prisma.refresh_sessions.updateMany({
+      where: { family_id: familyId, revoked_at: null },
+      data: { revoked_at: now, revoked_reason: reason }
+    })
+    return r.count
+  }
+
+  async revokeUserRefreshSessions(userId: number, reason: string, now: Date): Promise<number> {
+    const r = await this.prisma.refresh_sessions.updateMany({
+      where: { user_id: userId, revoked_at: null },
+      data: { revoked_at: now, revoked_reason: reason }
+    })
+    return r.count
+  }
+
+  async isRefreshFamilyRevoked(familyId: string): Promise<boolean> {
+    const revoked = await this.prisma.refresh_sessions.count({ where: { family_id: familyId, revoked_at: { not: null } } })
+    return revoked > 0
+  }
+
+  async createAddressChallenge(input: { userId: number; address: string; nonce: string; message: string; expiresAt: Date; now: Date }): Promise<void> {
+    await this.prisma.$transaction([
+      // Housekeeping: a new challenge replaces the user's unused ones, and expired ones go away.
+      this.prisma.address_challenges.deleteMany({ where: { OR: [{ user_id: input.userId, used_at: null }, { expires_at: { lt: input.now } }] } }),
+      this.prisma.address_challenges.create({
+        data: { user_id: input.userId, address: input.address, nonce: input.nonce, message: input.message, expires_at: input.expiresAt }
+      })
+    ])
+  }
+
+  async findAddressChallenge(nonce: string) {
+    return this.prisma.address_challenges.findUnique({ where: { nonce } })
+  }
+
+  /**
+   * Stores a proven address in one transaction: refuses when the user's current address is
+   * referenced by agreements, investments or payments (a manager must handle that change),
+   * consumes the challenge only if it is still unused and unexpired, then saves the address.
+   */
+  async linkVerifiedAddress(input: { userId: number; nonce: string; address: string; now: Date }): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const user = await tx.users.findUnique({ where: { id: input.userId } })
+      if (!user) throw new WalletAddressError('INVALID_INPUT', 'User not found')
+      const current = user.address?.toLowerCase()
+      if (current && current !== input.address) {
+        const rows = await tx.$queryRaw<{ n: bigint }[]>`
+          SELECT (SELECT count(*) FROM agreements WHERE lower(producer_address) = ${current} OR lower(investor_address) = ${current})
+               + (SELECT count(*) FROM investments WHERE lower(investor_address) = ${current})
+               + (SELECT count(*) FROM payments WHERE lower(investor_address) = ${current}) AS n`
+        if (Number(rows[0]?.n ?? 0) > 0) {
+          throw new WalletAddressError('ADDRESS_LOCKED', 'The current address is used by agreements or payments; a manager must change it')
+        }
+      }
+      const consumed = await tx.address_challenges.updateMany({
+        where: { nonce: input.nonce, user_id: input.userId, address: input.address, used_at: null, expires_at: { gt: input.now } },
+        data: { used_at: input.now }
+      })
+      if (consumed.count !== 1) throw new WalletAddressError('NONCE_INVALID', 'Challenge already used or expired; request a new one')
+      try {
+        await tx.users.update({ where: { id: input.userId }, data: { address: input.address, address_verified_at: input.now, updated_at: input.now } })
+      } catch (error) {
+        if (isUniqueViolation(error)) throw new WalletAddressError('ADDRESS_IN_USE', 'This address is already linked to another account', error)
+        throw error
       }
     })
   }
@@ -816,24 +812,9 @@ export class PrismaDatabase {
     }) as Promise<UserSummary[]>
   }
 
-  async updateUser(id: number, updateData: { name?: string; address?: string }): Promise<void> {
-    const data: Prisma.usersUpdateInput = {}
-    if (updateData.name) {
-      data.name = updateData.name
-    }
-    if (updateData.address) {
-      data.address = updateData.address
-    }
-    if (Object.keys(data).length === 0) {
-      throw new Error('No fields to update')
-    }
-
-    data.updated_at = new Date()
-
-    await this.prisma.users.update({
-      where: { id },
-      data
-    })
+  async updateUserName(id: number, name: unknown): Promise<void> {
+    if (typeof name !== 'string' || name.trim() === '') throw new Error('No fields to update')
+    await this.prisma.users.update({ where: { id }, data: { name: name.trim(), updated_at: new Date() } })
   }
 
   async close(): Promise<void> {

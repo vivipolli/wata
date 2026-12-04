@@ -66,15 +66,58 @@ describe('certificate routes', () => {
     expect(res.body.data.code).toBe(code)
   })
 
-  it('fails clearly when the certificate token or image is not configured', async () => {
+  it('fails clearly when the certificate token or image is not configured: detail in the log, request id to the client', async () => {
     const saved = { ...process.env }
+    const logged: string[] = []
+    const spy = jest.spyOn(console, 'error').mockImplementation((line: unknown) => { logged.push(String(line)) })
     delete process.env.NFT_TOKEN_ID
     const res = await post(app(false), '/api/certificates/payment/7/prepare')
-    expect(res.status).toBe(500)
-    expect(res.body.message).toContain('NFT_TOKEN_ID')
+    expect(res.status).toBe(503)
+    expect(res.body.data.code).toBe('NOT_CONFIGURED')
+    expect(res.body.error).toBe('Certificate service is not configured')
+    expect(res.body.error).not.toContain('NFT_TOKEN_ID')
+    expect(logged.find(l => l.includes(res.body.requestId))).toContain('NFT_TOKEN_ID')
     process.env.NFT_TOKEN_ID = '0.0.5000'
     process.env.CERT_IMAGE_URI = 'https://gateway.example/x.png'
-    expect((await post(app(false), '/api/certificates/payment/7/prepare')).body.message).toContain('CERT_IMAGE_URI')
+    const second = await post(app(false), '/api/certificates/payment/7/prepare')
+    expect(second.body.error).not.toContain('CERT_IMAGE_URI')
+    expect(logged.find(l => l.includes(second.body.requestId))).toContain('CERT_IMAGE_URI')
+    spy.mockRestore()
     Object.assign(process.env, saved)
+  })
+
+  it('answers 503 NOT_CONFIGURED, not a 500, when the token is set but no pinning provider is', async () => {
+    const saved = { ...process.env }
+    try {
+      process.env.NFT_TOKEN_ID = '0.0.5000'
+      process.env.CERT_IMAGE_URI = 'ipfs://bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy'
+      process.env.CERT_IMAGE_TYPE = 'image/png'
+      delete process.env.IPFS_PROVIDER
+      const res = await post(app(false), '/api/certificates/payment/7/prepare')
+      expect(res.status).toBe(503)
+      expect(res.body.data.code).toBe('NOT_CONFIGURED')
+      expect(res.body.error).not.toContain('IPFS_PROVIDER')
+    } finally {
+      for (const k of ['NFT_TOKEN_ID', 'CERT_IMAGE_URI', 'CERT_IMAGE_TYPE', 'IPFS_PROVIDER']) delete process.env[k]
+      Object.assign(process.env, saved)
+    }
+  })
+
+  it.each([
+    ['prepare', '/api/certificates/payment/7/prepare'],
+    ['confirm', '/api/certificates/3/confirm']
+  ])('does not echo an unexpected %s failure to the client', async (action, path) => {
+    service[action].mockRejectedValueOnce(new Error('INVALID_SIGNATURE account 0.0.1234 at /srv/keys/supply.pem'))
+    const res = await post(app(), path)
+    expect(res.status).toBe(500)
+    expect(res.body).toEqual({ success: false, error: 'Certificate operation failed', requestId: expect.any(String) })
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it.each(['12abc', '-1', '1.5', '1e3', '9007199254740993'])('rejects the id %s without acting', async (id) => {
+    expect((await post(app(), `/api/certificates/${id}/confirm`)).status).toBe(400)
+    expect((await post(app(), `/api/certificates/payment/${id}/prepare`)).status).toBe(400)
+    expect(service.confirm).not.toHaveBeenCalled()
+    expect(service.prepare).not.toHaveBeenCalled()
   })
 })

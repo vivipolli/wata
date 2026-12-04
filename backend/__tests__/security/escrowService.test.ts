@@ -12,6 +12,10 @@ import {
   EscrowService,
   EscrowError,
   ESCROW_ABI,
+  GOVERNANCE_MODES,
+  PERIOD_STATES,
+  governanceModeAt,
+  periodStateAt,
   type EscrowLedger,
   type ContractExecution,
   type EscrowLog
@@ -224,8 +228,10 @@ describe('findRelease (reconciliation from the ledger)', () => {
 
 describe('calls prepared for a wallet to sign', () => {
   it('encodes approve, reject and deposit exactly as the compiled contract expects', () => {
-    expect(artifact.decodeFunctionData('approve', escrow.encodeCall('approve', 3, 7)).map(String)).toEqual(['3', '7'])
-    expect(artifact.decodeFunctionData('reject', escrow.encodeCall('reject', 3, 7)).map(String)).toEqual(['3', '7'])
+    const digest = 'ab'.repeat(32)
+    // approve and reject carry the audit hash of the score decided on, as the 32 bytes the contract compares
+    expect(artifact.decodeFunctionData('approve', escrow.encodeCall('approve', 3, 7, digest)).map(String)).toEqual(['3', '7', '0x' + digest])
+    expect(artifact.decodeFunctionData('reject', escrow.encodeCall('reject', 3, 7, digest)).map(String)).toEqual(['3', '7', '0x' + digest])
     expect(artifact.decodeFunctionData('deposit', escrow.encodeCall('deposit', 3)).map(String)).toEqual(['3'])
     expect(escrow.contractAddress).toBe(ESCROW)
     expect(ledger.calls).toHaveLength(0)
@@ -234,6 +240,9 @@ describe('calls prepared for a wallet to sign', () => {
   it('rejects invalid ids', () => {
     expect(() => escrow.encodeCall('approve', -1, 7)).toThrow(EscrowError)
     expect(() => escrow.encodeCall('approve', 3)).toThrow(EscrowError)
+    // a decision names the score it is about: without the audit hash nothing is encoded
+    expect(() => escrow.encodeCall('approve', 3, 7)).toThrow(EscrowError)
+    expect(() => escrow.encodeCall('reject', 3, 7)).toThrow(EscrowError)
   })
 })
 
@@ -268,7 +277,7 @@ describe('reads', () => {
   it('decodes an agreement with exact amounts and named governance mode', async () => {
     const big = 2n ** 80n
     ledger.queryResult = artifact.encodeFunctionResult('getAgreement', [
-      [PRODUCER, OTHER, big, 70, 1, true, big * 3n, big, 0n, big]
+      [PRODUCER, OTHER, big, 70, 1, true, big * 3n, big, 0n, big, 12, 4]
     ])
 
     const agreement = await escrow.getAgreement(3)
@@ -284,8 +293,30 @@ describe('reads', () => {
       deposited: (big * 3n).toString(),
       released: big.toString(),
       refunded: '0',
-      committed: big.toString()
+      committed: big.toString(),
+      periodCount: 12,
+      periodsOpened: 4
     })
+  })
+
+  it('fails on a governance mode it does not know instead of answering undefined', async () => {
+    for (const mode of [2, 255]) {
+      ledger.queryResult = artifact.encodeFunctionResult('getAgreement', [[PRODUCER, OTHER, 1n, 70, mode, true, 0n, 0n, 0n, 0n, 12, 0]])
+      await expect(escrow.getAgreement(3)).rejects.toMatchObject({ name: 'EscrowError', code: 'INVALID_STATE' })
+    }
+  })
+
+  it('reads state 7 as BelowThreshold, the final state of a score under the threshold', async () => {
+    ledger.queryResult = artifact.encodeFunctionResult('getPeriod', [[7, '0x' + DIGEST_HEX, 40, 2, ZeroAddress, 0]])
+    await expect(escrow.getPeriod(3, 7)).resolves.toMatchObject({ state: 'BelowThreshold' })
+  })
+
+  it('fails on a period state it does not know instead of answering undefined', async () => {
+    // 7 is BelowThreshold in the corrected escrow; anything past the last state is unknown
+    for (const state of [9, 200]) {
+      ledger.queryResult = artifact.encodeFunctionResult('getPeriod', [[state, '0x' + DIGEST_HEX, 40, 2, ZeroAddress, 0]])
+      await expect(escrow.getPeriod(3, 7)).rejects.toMatchObject({ name: 'EscrowError', code: 'INVALID_STATE' })
+    }
   })
 
   it('decodes a period with its named state', async () => {
@@ -300,5 +331,15 @@ describe('reads', () => {
       scoreVersion: 2,
       approvalDeadline: 0
     })
+  })
+})
+
+describe('enum guards', () => {
+  it('map every known index and refuse the rest', () => {
+    expect(GOVERNANCE_MODES.map((_, i) => governanceModeAt(i))).toEqual([...GOVERNANCE_MODES])
+    expect(PERIOD_STATES.map((_, i) => periodStateAt(BigInt(i)))).toEqual([...PERIOD_STATES])
+    for (const raw of [-1, 1.5, 'x', undefined, PERIOD_STATES.length]) {
+      expect(() => periodStateAt(raw)).toThrow(EscrowError)
+    }
   })
 })

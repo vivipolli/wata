@@ -91,20 +91,6 @@ export interface CreateAgreementRequest {
   durationDays?: number
 }
 
-export interface SimulateReadingRequest {
-  agreementId: number
-  locationLat?: number
-  locationLng?: number
-}
-
-export interface SubmitReadingRequest {
-  agreementId: number
-  turbidityNtu: number
-  locationLat?: number
-  locationLng?: number
-  producerId?: string
-}
-
 export interface TriggerCheckRequest {
   agreementId: number
 }
@@ -116,12 +102,3 @@ export interface ApiResponse<T = any> {
   message?: string
 }
 
-export interface HealthStatus {
-  status: 'healthy' | 'unhealthy'
-  timestamp: string
-  services: {
-    database: boolean
-    hedera: boolean
-  }
-  version: string
-}

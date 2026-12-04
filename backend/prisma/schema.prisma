@@ -37,30 +37,13 @@ model agreements {
   // Escrow v3 terms, read from the contract; values are decimal strings in the contract's native unit
   period_amount    String?
   score_threshold  Int?
+  // Periods the escrow lets the agreement open (1 to 1000); null on agreements created before escrow v3.2
+  period_count     Int?
   batches          batches[]
   payments         payments[]
-  readings         readings[]
   investments      investments[]
-  audit_records    audit_records[]
 }
 
-model readings {
-  id             Int       @id @default(autoincrement())
-  agreement_id   Int
-  turbidity_ntu  Float
-  timestamp      DateTime  @default(now())
-  location_lat   Float?
-  location_lng   Float?
-  is_simulated   Boolean   @default(false)
-  audit_hash     String?
-  batch_id       Int?
-  is_validated   Boolean   @default(false)
-  agreement      agreements @relation(fields: [agreement_id], references: [id], onDelete: Cascade)
-  batch          batches?   @relation(fields: [batch_id], references: [id], onDelete: SetNull)
-
-  @@index([agreement_id, timestamp])
-  @@index([timestamp])
-}
 
 model batches {
   id                Int       @id @default(autoincrement())
@@ -87,10 +70,8 @@ model batches {
   score_version      Int?
   audit_document     String?
   agreement         agreements @relation(fields: [agreement_id], references: [id], onDelete: Cascade)
-  readings          readings[]
   payments          payments[]
   oracle_logs       oracle_logs[]
-  audit_records     audit_records[]
 
   @@index([agreement_id, created_at])
 }
@@ -150,21 +131,6 @@ model investments {
   agreement        agreements @relation(fields: [agreement_id], references: [id], onDelete: Cascade)
 }
 
-model audit_records {
-  id                 Int       @id @default(autoincrement())
-  agreement_id       Int
-  batch_id           Int?
-  audit_hash         String
-  score              Float?
-  timestamp          DateTime  @default(now())
-  transaction_hash   String?
-  producer_address   String?
-  investor_address   String?
-  hcs_transaction_id String?
-  hfs_file_id        String?
-  agreement          agreements @relation(fields: [agreement_id], references: [id], onDelete: Cascade)
-  batch              batches?   @relation(fields: [batch_id], references: [id], onDelete: SetNull)
-}
 
 model users {
   id         Int      @id @default(autoincrement())
@@ -172,11 +138,52 @@ model users {
   name       String
   password   String
   role       String
-  address    String?
+  // Lowercase 0x EVM address; one account per address
+  address    String?  @unique
+  // Set only when the address was proven by a wallet signature; null means not trusted
+  address_verified_at DateTime?
+  // Tokens issued before this instant are refused (a password change ends every session)
+  password_changed_at DateTime?
   is_active  Boolean  @default(true)
   last_login DateTime?
   created_at DateTime @default(now())
   updated_at DateTime @default(now())
+  address_challenges address_challenges[]
+  refresh_sessions refresh_sessions[]
+}
+
+// Single-use challenge a user signs with the wallet to prove ownership of an address
+model address_challenges {
+  id         Int       @id @default(autoincrement())
+  user_id    Int
+  address    String
+  nonce      String    @unique
+  message    String
+  expires_at DateTime
+  used_at    DateTime?
+  created_at DateTime  @default(now())
+  user       users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+}
+
+// One row per refresh token issued (its jti). A sign-in starts a family; each refresh marks its row rotated
+// and adds the next one. A rotated token presented again is a reuse: the whole family is revoked, which also
+// ends the access tokens of that family (they carry the family id).
+model refresh_sessions {
+  id             Int       @id @default(autoincrement())
+  jti            String    @unique
+  family_id      String
+  user_id        Int
+  created_at     DateTime  @default(now())
+  expires_at     DateTime
+  rotated_at     DateTime?
+  revoked_at     DateTime?
+  revoked_reason String?
+  user           users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([family_id])
+  @@index([user_id])
 }
 
 // NFT certificate of a released payment (HIP-412 metadata on IPFS, minted by a scheduled
@@ -195,6 +202,12 @@ model certificates {
   scheduled_transaction_id String?
   serial_number            Int?
   mint_transaction_hash    String?
+  // Expiration set on the scheduled mint (ScheduleCreate expiration_time); fixed before scheduling so a
+  // retry after a crash sends an identical schedule and the ledger returns the same one
+  schedule_expires_at      DateTime?
+  // Transfer of the minted serial from the treasury to the producer: id recorded before sending
+  delivery_transaction_id  String?
+  delivered_at             DateTime?
   created_at               DateTime  @default(now())
   minted_at                DateTime?
   payment                  payments  @relation(fields: [payment_id], references: [id], onDelete: Cascade)
@@ -220,4 +233,28 @@ model measurements {
 
   @@unique([source, source_ref, parameter])
   @@index([station_code, sampled_at])
+}
+
+// CoorRe decision documents prepared for a delegate's wallet. The evidence hash (SHA-256 of the
+// JCS document) is what the gate anchors on-chain; the document is kept here for audit.
+model decision_documents {
+  id                  Int       @id @default(autoincrement())
+  agreement_id        Int
+  onchain_agreement_id Int
+  period_id           Int
+  verdict             String
+  delegate            String
+  mandate_id          String
+  gate                String
+  evidence_hash       String    @unique
+  document_json       String
+  // prepared -> anchored (DecisionAnchored found in the ledger) or failed (the transaction reverted)
+  status              String    @default("prepared")
+  transaction_hash    String?
+  executed_on_escrow  Boolean?
+  created_by          Int
+  created_at          DateTime  @default(now())
+  anchored_at         DateTime?
+
+  @@index([agreement_id, period_id])
 }

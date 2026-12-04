@@ -1,0 +1,38 @@
+/* Screen-level styles for the v2 app (agreement detail). Components keep their own styles in ds.css. */
+.voltar { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; font-weight: 600; width: max-content; }
+
+/* Balance tiles: two columns on phones, three on tablets, six on wide screens */
+.saldos { display: grid; gap: 14px; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; }
+.saldos > div { display: grid; gap: 4px; min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--c-superficie); border: 1px solid var(--c-linha); }
+.saldos dt { font-size: 12px; font-weight: 600; color: var(--c-texto-2); }
+.saldos dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.saldos dd small, .num small { font-size: 12px; font-weight: 500; color: var(--c-texto-2); }
+.saldos .destaque { border-color: var(--c-acento); background: var(--c-acento-fundo); }
+@media (max-width: 1180px) { .saldos { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .saldos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.fonte-saldo { margin-top: 10px; }
+
+.periodo-sel { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 1180px) and (min-width: 761px) { .periodo-sel { grid-template-columns: minmax(0, 1fr); justify-items: start; } }
+@media (max-width: 520px) { .periodo-sel { grid-template-columns: minmax(0, 1fr); } .periodo-sel .medidor { justify-self: center; } }
+
+.trilha { list-style: none; margin: 0; padding: 0; display: grid; }
+.trilha li { position: relative; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; padding-bottom: 16px; }
+.trilha li::before { content: ""; position: absolute; left: 14px; top: 30px; bottom: 0; width: 2px; background: var(--c-acento); border-radius: 2px; }
+.trilha li.sem::before { background: var(--c-linha); }
+.trilha li:last-child::before { display: none; }
+.trilha-no { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--c-acento-fundo); color: var(--c-acento); border: 1.5px solid currentColor; }
+.trilha li.sem .trilha-no { color: var(--c-texto-2); background: var(--c-superficie); border-style: dashed; }
+.trilha-txt { display: grid; gap: 2px; min-width: 0; padding-top: 4px; }
+
+/* Inline notices (deposit flow and manager screens) */
+.aviso-inline { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; color: var(--c-texto);
+  background: var(--c-estado-pendente-fundo); border: 1px solid var(--c-estado-pendente); min-width: 0; overflow-wrap: anywhere; }
+.aviso-inline > svg, .aviso-inline > span:first-child { flex: none; color: var(--c-estado-pendente); }
+.aviso-inline.ok { background: var(--c-estado-liberado-fundo); border-color: var(--c-estado-liberado); }
+.aviso-inline.ok > svg { color: var(--c-estado-liberado); }
+.aviso-inline > div { display: grid; gap: 6px; min-width: 0; }
+.aviso-inline.info { background: var(--c-superficie); border-color: var(--c-linha-forte); }
+.aviso-inline.info > svg { color: var(--c-acento); }
+.doc-auditoria pre { max-height: 320px; overflow: auto; margin: 6px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--c-superficie); border: 1px solid var(--c-linha); white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-auditoria summary { cursor: pointer; }

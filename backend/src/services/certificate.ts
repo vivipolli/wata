@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { CidMismatchError } from './ipfsErrors'
 
 /**
  * HTS limit for the metadata of one NFT serial. The on-chain metadata is only the ipfs:// pointer
@@ -13,11 +14,23 @@ export type CertificateErrorCode =
   | 'NOT_FOUND' | 'NOT_RELEASED' | 'ALREADY_EXISTS' | 'INVALID_CID' | 'METADATA_TOO_LONG' | 'INVALID_STATE' | 'LEDGER_MISMATCH'
 
 export class CertificateError extends Error {
-  constructor(public readonly code: CertificateErrorCode, message: string) {
+  // data: extra fields for the client (ids and times only, never internals)
+  constructor(public readonly code: CertificateErrorCode, message: string, public readonly data?: Record<string, unknown>) {
     super(message)
     this.name = 'CertificateError'
   }
 }
+
+/**
+ * Lifetime of a scheduled mint: the 2-of-3 signers have 7 days. Without an explicit expiration the ledger
+ * applies ledger.schedule.txExpiryTimeSecs, 1800 s by default (hiero-consensus-node LedgerConfig.java),
+ * too short for three people. The maximum is 62 days = 5,356,800 s (docs.hedera.com, "Create a schedule
+ * transaction"; scheduling.maxExpirationFutureSeconds in SchedulingConfig.java).
+ */
+export const SCHEDULE_LIFETIME_SECONDS = 7 * 24 * 60 * 60
+export const SCHEDULE_MAX_LIFETIME_SECONDS = 5_356_800
+// A stored expiration closer than this is not reused for a new schedule: it would leave no time to sign
+const SCHEDULE_REUSE_MARGIN_SECONDS = 24 * 60 * 60
 
 /** Pins content to IPFS and returns its CID. Providers are configuration (D6). */
 export interface IpfsPinner {
@@ -25,14 +38,15 @@ export interface IpfsPinner {
 }
 
 export type ScheduledMint =
-  | { status: 'pending'; expiresAt: number | null }
+  | { status: 'pending'; expiresAt: number }
   | { status: 'expired' }
   | { status: 'deleted' }
   | { status: 'executed'; result: string; tokenId: string; serials: number[]; transactionHash: string | null }
 
 /** Ledger operations for certificates. The server pays for the schedule; the supply key signs it. */
 export interface CertificateLedger {
-  scheduleMint(tokenId: string, metadata: string, memo: string): Promise<{ scheduleId: string; scheduledTransactionId: string }>
+  // expiresAt: unix seconds, the schedule's explicit expiration_time
+  scheduleMint(tokenId: string, metadata: string, memo: string, expiresAt: number): Promise<{ scheduleId: string; scheduledTransactionId: string }>
   findScheduledMint(scheduleId: string): Promise<ScheduledMint>
   // Metadata of a minted serial as UTF-8, or null when the serial does not exist
   getNftMetadata(tokenId: string, serialNumber: number): Promise<string | null>
@@ -54,6 +68,7 @@ interface CertificateDatabase {
   markCertificateScheduled(id: number, data: { cid: string; uri: string; tokenId: string; scheduleId: string; scheduledTransactionId: string }): Promise<boolean>
   markCertificateMinted(id: number, scheduleId: string, data: { serialNumber: number; mintTransactionHash: string | null }): Promise<boolean>
   markCertificateFailed(id: number, scheduleId: string): Promise<boolean>
+  setCertificateScheduleExpiry(id: number, expiresAt: Date): Promise<boolean>
 }
 
 /** JSON with keys sorted at every level, so the same certificate always has the same bytes and CID. */
@@ -95,7 +110,8 @@ export class CertificateService {
     private readonly database: CertificateDatabase,
     private readonly ledger: CertificateLedger,
     private readonly pinner: IpfsPinner,
-    private readonly config: CertificateConfig
+    private readonly config: CertificateConfig,
+    private readonly now: () => number = Date.now
   ) {}
 
   /**
@@ -110,7 +126,22 @@ export class CertificateService {
     }
 
     const existing = await this.database.getCertificateByPayment(paymentId)
-    if (existing && existing.status !== 'prepared' && existing.status !== 'failed') {
+    if (existing?.status === 'scheduled') {
+      // A schedule that can still execute blocks a new one; an expired or deleted one never will, so the
+      // certificate is marked failed and scheduled again with the same metadata (same CID)
+      const mint = await this.ledger.findScheduledMint(existing.schedule_id)
+      if (mint.status === 'pending') {
+        throw new CertificateError('ALREADY_EXISTS', `Certificate ${existing.id} is waiting for signatures until its schedule expires`,
+          { scheduleId: existing.schedule_id, expiresAt: mint.expiresAt })
+      }
+      if (mint.status === 'executed') {
+        throw new CertificateError('ALREADY_EXISTS', `The schedule of certificate ${existing.id} already executed; confirm it`,
+          { scheduleId: existing.schedule_id, executed: true })
+      }
+      await this.database.markCertificateFailed(existing.id, existing.schedule_id)
+      existing.status = 'failed'
+      existing.schedule_expires_at = null
+    } else if (existing && existing.status !== 'prepared' && existing.status !== 'failed') {
       throw new CertificateError('ALREADY_EXISTS', `Certificate ${existing.id} is already ${existing.status}`)
     }
 
@@ -129,7 +160,17 @@ export class CertificateService {
       })
     }
 
-    const cid = await this.pinner.pinJson(json, `wata-certificate-${certificateId}.json`)
+    let cid: string
+    try {
+      cid = await this.pinner.pinJson(json, `wata-certificate-${certificateId}.json`)
+    } catch (error) {
+      // The full detail (returned and local CIDs) is in the server log under the correlation id
+      if (error instanceof CidMismatchError) {
+        throw new CertificateError('INVALID_CID', 'The IPFS provider returned a CID that does not match the certificate metadata; nothing was scheduled. Quote the correlation id to support.',
+          { correlationId: error.correlationId })
+      }
+      throw error
+    }
     if (typeof cid !== 'string' || !CID.test(cid)) {
       throw new CertificateError('INVALID_CID', 'The IPFS provider did not return a valid CID')
     }
@@ -138,13 +179,20 @@ export class CertificateService {
       throw new CertificateError('METADATA_TOO_LONG', `The metadata pointer exceeds ${MAX_NFT_METADATA_BYTES} bytes`)
     }
 
-    // An identical pending schedule is returned by the ledger instead of a new one, so a retry
-    // after a crash finds the same schedule rather than creating a second mint.
-    const schedule = await this.ledger.scheduleMint(this.config.tokenId, uri, `WATA certificate ${certificateId}`)
+    // The expiration is fixed and stored before sending: a retry after a crash sends an identical schedule,
+    // and the ledger returns the one already created instead of a second mint (IDENTICAL_SCHEDULE_ALREADY_CREATED)
+    const nowSeconds = Math.floor(this.now() / 1000)
+    const stored = existing?.status === 'prepared' && existing.schedule_expires_at ? Math.floor(new Date(existing.schedule_expires_at).getTime() / 1000) : null
+    const expiresAt = stored !== null && stored - nowSeconds > SCHEDULE_REUSE_MARGIN_SECONDS ? stored : nowSeconds + SCHEDULE_LIFETIME_SECONDS
+    if (expiresAt !== stored && !(await this.database.setCertificateScheduleExpiry(certificateId, new Date(expiresAt * 1000)))) {
+      throw new CertificateError('INVALID_STATE', `Certificate ${certificateId} changed state while it was being prepared`)
+    }
+
+    const schedule = await this.ledger.scheduleMint(this.config.tokenId, uri, `WATA certificate ${certificateId}`, expiresAt)
     await this.database.markCertificateScheduled(certificateId, {
       cid, uri, tokenId: this.config.tokenId, scheduleId: schedule.scheduleId, scheduledTransactionId: schedule.scheduledTransactionId
     })
-    return { certificateId, metadataUri: uri, scheduleId: schedule.scheduleId, scheduledTransactionId: schedule.scheduledTransactionId }
+    return { certificateId, metadataUri: uri, scheduleId: schedule.scheduleId, scheduledTransactionId: schedule.scheduledTransactionId, expiresAt }
   }
 
   /** Reads the schedule on the ledger and records the mint only if it checks out. */

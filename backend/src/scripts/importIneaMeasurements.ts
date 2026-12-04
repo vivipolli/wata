@@ -1,43 +1,33 @@
 /**
  * Imports INEA measurements into the measurements table, from the canonical CSV produced by the dMRV
- * data engine. Only the given stations are imported; every record is validated, and re-running the
- * same file stores nothing twice (the source ref is the spreadsheet hash, sheet and row).
+ * data engine. Same path as POST /api/measurements/import-inea (score/ineaImport.ts): only the given
+ * stations are imported, every row of the file is accounted for, and the run stops before writing
+ * anything if a requested row would be lost or mixed. Re-running the same file stores nothing twice.
  *
  * Usage (from backend/, with DATABASE_URL set):
  *   npx tsx src/scripts/importIneaMeasurements.ts <canonical.csv> <spreadsheet-sha256> <STATION,STATION,...>
  */
 import fs from 'fs'
 import { PrismaDatabase } from '../services/orm/prismaDatabase'
-import { parseCsv } from '../score/csv'
-import { ineaRowsToMeasurementInputs, type IneaRow } from '../score/inea'
-import { validateMeasurementInput, STATION_CODE } from '../score/measurements'
-
-const SHA256 = /^[0-9a-f]{64}$/
-const CHUNK = 500
+import { importIneaCsv } from '../score/ineaImport'
 
 async function main(): Promise<void> {
   const [csvPath, sha, stationList] = process.argv.slice(2)
+  if (!csvPath) throw new Error('usage: importIneaMeasurements.ts <canonical.csv> <spreadsheet-sha256> <STATION,STATION,...>')
   const stations = (stationList ?? '').split(',').filter(Boolean)
-  if (!csvPath || !SHA256.test(sha ?? '') || stations.length === 0 || !stations.every(s => STATION_CODE.test(s))) {
-    throw new Error('usage: importIneaMeasurements.ts <canonical.csv> <spreadsheet-sha256> <STATION,STATION,...>')
-  }
-
-  const rows = parseCsv(fs.readFileSync(csvPath, 'utf8')) as unknown as IneaRow[]
-  const wanted = new Set(stations)
-  const inputs = ineaRowsToMeasurementInputs(rows.filter(r => wanted.has(r.estacao)), sha)
-  const valid = inputs.filter(m => validateMeasurementInput(m).length === 0)
+  const csv = fs.readFileSync(csvPath, 'utf8')
 
   const database = new PrismaDatabase()
   await database.initialize()
-  let inserted = 0
-  let duplicates = 0
-  for (let i = 0; i < valid.length; i += CHUNK) {
-    const result = await database.insertMeasurements(valid.slice(i, i + CHUNK))
-    inserted += result.inserted
-    duplicates += result.duplicates
+  try {
+    const result = await importIneaCsv(database, csv, sha ?? '', stations, { dryRun: false })
+    console.log(JSON.stringify({ report: result.report }))
+    if (result.kind === 'blocked') throw new Error(`nothing was stored: ${result.blockers.join('; ')}`)
+    if (result.kind !== 'stored') throw new Error('the import ran as a dry run; nothing was stored')
+    console.log(JSON.stringify({ inserted: result.inserted, duplicates: result.duplicates }))
+  } finally {
+    await database.close()
   }
-  await database.close()
-  console.log(JSON.stringify({ rowsRead: rows.length, mapped: inputs.length, invalid: inputs.length - valid.length, inserted, duplicates }))
 }
 
 main().catch(error => {

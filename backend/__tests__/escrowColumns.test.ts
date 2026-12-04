@@ -5,6 +5,7 @@ import os from 'os'
 import path from 'path'
 import { PrismaClient } from '@prisma/client'
 import { PrismaDatabase, getPrismaClient } from '../src/services/orm/prismaDatabase'
+import { createScoredBatch } from './helpers/scoredBatch'
 
 // Escrow v3 values are uint256 in the contract's native unit; they must survive the database exactly.
 const ABOVE_INT64 = '300000000000000000000'
@@ -18,11 +19,9 @@ describe('Escrow v3 columns', () => {
     await database.initialize()
     const prisma = getPrismaClient()
     await prisma.$transaction([
-      prisma.audit_records.deleteMany(),
       prisma.investments.deleteMany(),
       prisma.oracle_logs.deleteMany(),
       prisma.payments.deleteMany(),
-      prisma.readings.deleteMany(),
       prisma.batches.deleteMany(),
       prisma.agreements.deleteMany()
     ])
@@ -40,14 +39,7 @@ describe('Escrow v3 columns', () => {
       baseValue: 1,
       hectares: 1
     })
-    const batchId = await database.createBatch({
-      agreementId,
-      auditHash: 'ab'.repeat(32),
-      score: 0.9,
-      readingsCount: 10,
-      averageTurbidity: 5,
-      validationStatus: 'validated'
-    })
+    const batchId = await createScoredBatch(database, { agreementId: agreementId, auditHash: 'ab'.repeat(32), score: 0.9, readingsCount: 10 })
     return { agreementId, batchId }
   }
 
@@ -116,7 +108,6 @@ describe('Agreement on-chain link', () => {
     await prisma.$transaction([
       prisma.payments.deleteMany(),
       prisma.batches.deleteMany(),
-      prisma.readings.deleteMany(),
       prisma.agreements.deleteMany()
     ])
   })
@@ -127,12 +118,12 @@ describe('Agreement on-chain link', () => {
 
   const create = (hash: string) => database.createAgreement({
     agreementHash: hash, producerName: 'P', producerAddress: '0x' + '11'.repeat(20), baseValue: 1, hectares: 1,
-    periodAmount: '100', scoreThreshold: 70, governanceMode: 'HYBRID'
+    periodAmount: '100', scoreThreshold: 70, governanceMode: 'HYBRID', periodCount: 12
   })
 
   it('stores the escrow terms given at creation', async () => {
     const id = await create('terms')
-    expect(await database.getAgreement(id)).toMatchObject({ period_amount: '100', score_threshold: 70, governance_mode: 'HYBRID' })
+    expect(await database.getAgreement(id)).toMatchObject({ period_amount: '100', score_threshold: 70, governance_mode: 'HYBRID', period_count: 12 })
   })
 
   it('links an agreement once, including on-chain id 0, and never replaces the link', async () => {
@@ -198,7 +189,8 @@ describe('Escrow v3 migration', () => {
       fs.cpSync(path.join(migrationsDir, name), path.join(target, name), { recursive: true })
     }
     fs.copyFileSync(path.join(__dirname, '..', 'prisma', 'schema.prisma'), path.join(workDir, 'schema.prisma'))
-    execSync(`npx prisma migrate deploy --schema ${path.join(workDir, 'schema.prisma')}`, {
+    // The local CLI directly: npx resolution adds seconds to each of the two full migrations
+    execSync(`${path.join(__dirname, '..', 'node_modules', '.bin', 'prisma')} migrate deploy --schema ${path.join(workDir, 'schema.prisma')}`, {
       env: { ...process.env, DATABASE_URL: dbUrl },
       stdio: 'pipe'
     })
@@ -237,5 +229,6 @@ describe('Escrow v3 migration', () => {
     // The unique payment index from the data-integrity migration must survive the table rebuild
     const indexes = await client.$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA index_list(payments)`)
     expect(indexes.map(i => i.name)).toContain('payments_agreement_id_audit_hash_key')
-  })
+  // Two complete migration runs through the Prisma CLI; the default 15 s is for unit-sized tests
+  }, 60000)
 })

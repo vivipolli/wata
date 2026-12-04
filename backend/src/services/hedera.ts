@@ -2,44 +2,48 @@ import {
   Client,
   AccountId,
   PrivateKey,
-  ContractFunctionParameters,
-  ContractCallQuery,
   ContractExecuteTransaction,
+  Hbar,
   ContractId,
-  AccountBalanceQuery,
-  TransactionRecord,
-  AccountInfoQuery,
   TransactionId,
-  TransactionRecordQuery,
   ScheduleCreateTransaction,
   TokenMintTransaction,
-  TokenId
+  TokenId,
+  Timestamp,
+  TransferTransaction,
+  NftId
 } from '@hashgraph/sdk'
 import { ethers } from 'ethers'
 import crypto from 'crypto'
 import dotenv from 'dotenv'
-import { sha256HexToBytes32 } from '../utils/bytes32'
 import { createHederaClient } from '../utils/hederaNetwork'
-import { EscrowService, type EscrowLedger, type ContractExecution, type OnPrepared } from './escrow'
-import type { CertificateLedger, ScheduledMint } from './certificate'
+import { operatorKeyFromEnv } from './operatorKey'
+import { EscrowError, EscrowService, type EscrowLedger, type ContractExecution, type OnPrepared } from './escrow'
+import { SCHEDULE_MAX_LIFETIME_SECONDS, type CertificateLedger, type ScheduledMint } from './certificate'
+import { MirrorContractReader, MirrorReadError, resolveMirrorUrl } from './mirrorReader'
+import { fetchWithTimeout } from '../utils/fetchTimeout'
 
 dotenv.config()
 
-interface AgreementData {
-  agreementHash: string
-  producer: string
-  baseValue: bigint
-  hectares: bigint
-  isActive: boolean
-  createdAt: bigint
-}
 
-// Gas limits for escrow v3 calls. Hedera charges at least 80% of the gas limit, so these stay tight;
-// they are to be confirmed against measured usage on a local network.
+// Gas limit for escrow v3 calls: a cap, not a charge. Testnet charges the gas used, verified on the Mirror Node:
+// setFinancialManager 0.0.11173444@1793512237.805652239 used 30,735 of a 39,075 limit at 118 tinybar/gas and was
+// charged 3,626,730 tinybar = 30,735 x 118 (80% of the limit would have been 3,688,680).
 const ESCROW_EXECUTE_GAS = 300000
-const ESCROW_QUERY_GAS = 100000
+// Explicit fee cap for escrow calls: about 4x the most a contract call cost on testnet (createAgreement
+// 12724690 tinybar, contracts/deployments/hedera-testnet-escrow-v3.json). Without it the SDK default is 2 HBAR.
+export const ESCROW_EXECUTE_MAX_FEE_TINYBAR = 50_000_000n
+// Read-after-write: the Mirror Node lists a transaction a few seconds after consensus.
+// Bounded backoff, about 30 s in total; past that the outcome is reported as pending, never guessed.
+const RECORD_RETRY_DELAYS_MS = [1000, 2000, 3000, 5000, 8000, 11000]
 const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/
 const SDK_TRANSACTION_ID = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{1,9})$/
+// Hash a wallet gets back when it sends through the JSON-RPC relay (an EthereumTransaction)
+const EVM_TRANSACTION_HASH = /^0x[0-9a-fA-F]{64}$/
+
+// Transaction id as the Mirror Node writes it: 0.0.902-1700000000-000000001
+const MIRROR_TRANSACTION_ID = /^(\d+\.\d+\.\d+)-(\d+)-(\d{9})$/
+const CONSENSUS_TIMESTAMP = /^\d+\.\d{1,9}$/
 
 // 0.0.1001@1700000000.42 -> 0.0.1001-1700000000-000000042 (Mirror Node format)
 function toMirrorTransactionId(transactionId: string): string {
@@ -48,13 +52,6 @@ function toMirrorTransactionId(transactionId: string): string {
   return `${match[1]}-${match[2]}-${match[3].padStart(9, '0')}`
 }
 
-function mirrorBaseUrl(): string {
-  const url = process.env.MIRROR_NODE_URL
-  if (!url || !/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(url)) {
-    throw new Error('MIRROR_NODE_URL must be set to the http(s) base URL of the Mirror Node REST API')
-  }
-  return url.replace(/\/$/, '')
-}
 
 function toHex(bytes: Uint8Array): string {
   return '0x' + Buffer.from(bytes).toString('hex')
@@ -62,35 +59,77 @@ function toHex(bytes: Uint8Array): string {
 
 const ENTITY_ID = /^\d+\.\d+\.\d+$/
 
-export class HederaService implements EscrowLedger, CertificateLedger {
+// ScheduleCreate fee cap: the fee schedule prices it at US$ 0.01 (about 0.14 HBAR at US$ 1 = 14.34 HBAR on
+// 2026-11-03, frontend dados/custos.ts); 2 HBAR leaves room for exchange-rate moves and the inner body size.
+export const SCHEDULE_CREATE_MAX_FEE_TINYBAR = 200_000_000n
+// NFT transfer fee cap: US$ 0.001 by the fee schedule, plus US$ 0.05 when the receiver associates automatically
+// (HIP-904); about 0.73 HBAR at US$ 1 = 14.34 HBAR (2026-11-03). 2 HBAR covers exchange-rate moves.
+export const NFT_TRANSFER_MAX_FEE_TINYBAR = 200_000_000n
+
+export interface MirrorSchedule {
+  consensus_timestamp?: string
+  deleted?: boolean
+  executed_timestamp?: string | null
+  expiration_time?: string | null
+  signatures?: Array<{ public_key_prefix?: string; type?: string }>
+}
+
+/**
+ * Expiration of a schedule in unix seconds. A schedule created without expiration_time expires at
+ * creation + ledger.schedule.txExpiryTimeSecs (1800 s, hiero-consensus-node LedgerConfig.java default; the
+ * value a given network applies is not verified here), so it is never treated as pending forever.
+ */
+export function scheduleExpiry(schedule: MirrorSchedule): number {
+  if (schedule.expiration_time) return Math.floor(Number(schedule.expiration_time))
+  const created = Number(schedule.consensus_timestamp)
+  if (!Number.isFinite(created) || created <= 0) throw new Error('Mirror Node schedule has neither expiration_time nor consensus_timestamp')
+  return Math.floor(created) + DEFAULT_SCHEDULE_EXPIRY_SECONDS
+}
+export const DEFAULT_SCHEDULE_EXPIRY_SECONDS = 1800
+
+// Signs and sends writes; escrow reads never come here (see getEscrowService).
+export class HederaService implements Pick<EscrowLedger, 'execute' | 'lookup'>, CertificateLedger {
   private client: Client | null = null
   private accountId: AccountId | null = null
   private privateKey: PrivateKey | null = null
-  private contractAddress: string | null = null
-  private contractId: ContractId | null = null
+  private reader: MirrorContractReader | null = null
+
+  /**
+   * Reads go to the Mirror Node (free, no key); writes go through the SDK. Every write is simulated on
+   * the Mirror Node first, as the signer, and is not sent if it would revert. allowSendWithoutPreflight
+   * is the only way to send when the simulation cannot run; nothing in the app sets it.
+   */
+  constructor(private readonly options: { allowSendWithoutPreflight?: boolean; recordRetryDelaysMs?: number[] } = {}) {}
+
+  private mirror(): MirrorContractReader {
+    if (!this.reader) this.reader = new MirrorContractReader(resolveMirrorUrl())
+    return this.reader
+  }
+
+  // EVM address the contract sees as msg.sender: the alias of an ECDSA key, else the long-zero address
+  private signerEvmAddress(): string {
+    const operator = this.client!.operatorAccountId!
+    if (this.privateKey && this.privateKey.type === 'secp256k1') return '0x' + this.privateKey.publicKey.toEvmAddress()
+    return '0x' + operator.toSolidityAddress()
+  }
+
+  // Free simulation of a write as its signer. Throws WOULD_REVERT (with the revert data) or PREFLIGHT_UNAVAILABLE.
+  private async preflight(contractAddress: string, callData: string): Promise<void> {
+    try {
+      await this.mirror().query(contractAddress, callData, { from: this.signerEvmAddress(), gas: ESCROW_EXECUTE_GAS })
+    } catch (error) {
+      if (error instanceof MirrorReadError && error.code === 'REVERTED') {
+        throw new EscrowError('WOULD_REVERT', `The call would revert on-chain${error.revertData ? ` (revert data ${error.revertData})` : ''}; nothing was sent`)
+      }
+      if (this.options.allowSendWithoutPreflight) return
+      throw new EscrowError('PREFLIGHT_UNAVAILABLE', 'The free simulation could not run; nothing was sent')
+    }
+  }
 
   async initialize(): Promise<void> {
-    try {
-      this.accountId = AccountId.fromString(process.env.HEDERA_ACCOUNT_ID!)
-      
-      const privateKeyString = process.env.HEDERA_PRIVATE_KEY!
-      if (privateKeyString.startsWith('0x')) {
-        this.privateKey = PrivateKey.fromStringECDSA(privateKeyString.slice(2))
-      } else {
-        this.privateKey = PrivateKey.fromString(privateKeyString)
-      }
-      this.contractAddress = process.env.CONTRACT_ADDRESS!
-
-      this.client = createHederaClient().setOperator(this.accountId, this.privateKey)
-      
-      if (this.contractAddress.startsWith('0x')) {
-        this.contractId = ContractId.fromEvmAddress(0, 0, this.contractAddress)
-      } else {
-        this.contractId = ContractId.fromString(this.contractAddress)
-      }
-    } catch (error) {
-      throw error
-    }
+    this.accountId = AccountId.fromString(process.env.HEDERA_ACCOUNT_ID!)
+    this.privateKey = operatorKeyFromEnv()
+    this.client = createHederaClient().setOperator(this.accountId, this.privateKey)
   }
 
   /** EscrowService bound to ESCROW_CONTRACT_ADDRESS, using this service as the ledger. */
@@ -99,7 +138,14 @@ export class HederaService implements EscrowLedger, CertificateLedger {
     if (!address || !EVM_ADDRESS.test(address)) {
       throw new Error('ESCROW_CONTRACT_ADDRESS must be set to the 0x-prefixed EVM address of PESEscrowV3')
     }
-    return new EscrowService(this, address)
+    // Reads go to the Mirror Node (free, no key); only signed writes and their records use the SDK.
+    const reader = new MirrorContractReader(resolveMirrorUrl())
+    const ledger: EscrowLedger = {
+      execute: (contract, data, onPrepared) => this.execute(contract, data, onPrepared),
+      lookup: reference => this.lookup(reference),
+      query: (contract, data, opts) => reader.query(contract, data, opts)
+    }
+    return new EscrowService(ledger, address)
   }
 
   // EscrowLedger: executes a contract call and reports the outcome from the receipt and record.
@@ -107,10 +153,12 @@ export class HederaService implements EscrowLedger, CertificateLedger {
   // The transaction id is generated here and handed to onPrepared before sending, so a lost outcome
   // can be reconciled from the ledger. If onPrepared throws, the transaction is never sent.
   async execute(contractAddress: string, callData: string, onPrepared?: OnPrepared): Promise<ContractExecution> {
+    await this.preflight(contractAddress, callData)
     const transaction = new ContractExecuteTransaction()
       .setTransactionId(TransactionId.generate(this.client!.operatorAccountId!))
       .setContractId(ContractId.fromEvmAddress(0, 0, contractAddress))
       .setGas(ESCROW_EXECUTE_GAS)
+      .setMaxTransactionFee(Hbar.fromTinybars(ESCROW_EXECUTE_MAX_FEE_TINYBAR.toString()))
       .setFunctionParameters(Buffer.from(callData.slice(2), 'hex'))
       .freezeWith(this.client!)
     const transactionId = transaction.transactionId!.toString()
@@ -122,26 +170,32 @@ export class HederaService implements EscrowLedger, CertificateLedger {
       return { transactionId, status, transactionHash: null, logs: [] }
     }
 
-    const record = await response.getRecord(this.client!)
-    const hash = record.transactionHash
-    return {
-      transactionId,
-      status,
-      transactionHash: hash && hash.length > 0 ? toHex(hash) : null,
-      logs: (record.contractFunctionResult?.logs ?? []).map(log => ({
-        address: '0x' + log.contractId.toEvmAddress(),
-        topics: log.topics.map(toHex),
-        data: toHex(log.data)
-      }))
+    // Hash and logs from the Mirror Node (free), not a paid record query
+    const delays = this.options.recordRetryDelaysMs ?? RECORD_RETRY_DELAYS_MS
+    for (let attempt = 0; ; attempt++) {
+      const execution = await this.lookup(transactionId)
+      if (execution) return execution
+      if (attempt >= delays.length) {
+        throw new EscrowError('RECORD_PENDING', `Transaction ${transactionId} reached consensus but is not on the Mirror Node yet; reconcile it later`)
+      }
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]))
     }
   }
 
   // EscrowLedger: outcome of an earlier transaction from the Mirror Node. The hash is the full record
   // hash (same as the SDK record); logs come from the contract result. Unknown transaction -> null.
-  async lookup(transactionId: string): Promise<ContractExecution | null> {
+  // A wallet that sent through the JSON-RPC relay only knows the 32-byte Ethereum hash: it is first
+  // resolved to the Hedera transaction id, which is what the returned execution carries.
+  async lookup(reference: string): Promise<ContractExecution | null> {
+    const base = resolveMirrorUrl()
+    let transactionId = reference
+    if (EVM_TRANSACTION_HASH.test(reference)) {
+      const resolved = await this.resolveEthereumHash(base, reference.toLowerCase())
+      if (resolved === null) return null
+      transactionId = resolved
+    }
     const id = toMirrorTransactionId(transactionId)
-    const base = mirrorBaseUrl()
-    const txResponse = await fetch(`${base}/api/v1/transactions/${id}`)
+    const txResponse = await fetchWithTimeout(`${base}/api/v1/transactions/${id}`)
     if (txResponse.status === 404) return null
     if (!txResponse.ok) throw new Error(`Mirror Node returned ${txResponse.status} for transaction ${transactionId}`)
     const body = await txResponse.json() as { transactions?: Array<Record<string, any>> }
@@ -153,7 +207,7 @@ export class HederaService implements EscrowLedger, CertificateLedger {
       return { transactionId, status, transactionHash: null, logs: [] }
     }
 
-    const resultResponse = await fetch(`${base}/api/v1/contracts/results/${id}`)
+    const resultResponse = await fetchWithTimeout(`${base}/api/v1/contracts/results/${id}`)
     if (!resultResponse.ok) throw new Error(`Mirror Node returned ${resultResponse.status} for contract result ${transactionId}`)
     const result = await resultResponse.json() as { logs?: Array<{ address: string; topics: string[]; data: string }> }
     const hash = Buffer.from(String(tx.transaction_hash ?? ''), 'base64')
@@ -165,15 +219,53 @@ export class HederaService implements EscrowLedger, CertificateLedger {
     }
   }
 
+  // Hedera transaction id of an Ethereum transaction, from its contract result (which accepts the
+  // 32-byte hash) and the transaction at that consensus timestamp. Unknown hash -> null.
+  private async resolveEthereumHash(base: string, hash: string): Promise<string | null> {
+    const resultResponse = await fetchWithTimeout(`${base}/api/v1/contracts/results/${hash}`)
+    if (resultResponse.status === 404) return null
+    if (!resultResponse.ok) throw new Error(`Mirror Node returned ${resultResponse.status} for Ethereum transaction ${hash}`)
+    const result = await resultResponse.json() as { hash?: unknown; timestamp?: unknown }
+    if (typeof result.hash !== 'string' || result.hash.toLowerCase() !== hash) {
+      throw new Error(`Mirror Node contract result does not belong to Ethereum transaction ${hash}`)
+    }
+    const timestamp = result.timestamp
+    if (typeof timestamp !== 'string' || !CONSENSUS_TIMESTAMP.test(timestamp)) {
+      throw new Error(`Mirror Node contract result of ${hash} has no consensus timestamp`)
+    }
+    const txResponse = await fetchWithTimeout(`${base}/api/v1/transactions?timestamp=${timestamp}`)
+    if (!txResponse.ok) throw new Error(`Mirror Node returned ${txResponse.status} for the transaction of ${hash}`)
+    const body = await txResponse.json() as { transactions?: Array<Record<string, any>> }
+    const tx = (body.transactions ?? []).find(t => t.parent_consensus_timestamp == null && (t.nonce ?? 0) === 0)
+    // Not listed yet: the outcome is still unknown, the same as an unknown hash
+    if (!tx) return null
+    // A record that is there and is not an Ethereum transaction is final: no wallet deposit to find
+    if (tx.name !== 'ETHEREUMTRANSACTION') {
+      throw new EscrowError('NOT_ETHEREUM_TX', `The record at the consensus timestamp of ${hash} is ${String(tx.name)}, not an Ethereum transaction`)
+    }
+    const match = MIRROR_TRANSACTION_ID.exec(String(tx.transaction_id))
+    if (!match) throw new Error(`Malformed Mirror Node transaction id for ${hash}`)
+    return `${match[1]}@${match[2]}.${match[3]}`
+  }
+
   // CertificateLedger: schedules a TokenMint of one serial carrying the given metadata. The server only
   // pays for the schedule; the mint executes when the token's supply key (2-of-3) has signed it.
-  async scheduleMint(tokenId: string, metadata: string, memo: string): Promise<{ scheduleId: string; scheduledTransactionId: string }> {
+  // expiresAt (unix seconds) is explicit: without it the ledger applies its 30-minute default (certificate.ts).
+  // waitForExpiry false: the mint executes as soon as the second supply-key signature lands.
+  async scheduleMint(tokenId: string, metadata: string, memo: string, expiresAt: number): Promise<{ scheduleId: string; scheduledTransactionId: string }> {
+    const lifetime = expiresAt - Math.floor(Date.now() / 1000)
+    if (!Number.isSafeInteger(expiresAt) || lifetime <= 0 || lifetime > SCHEDULE_MAX_LIFETIME_SECONDS) {
+      throw new Error(`Schedule expiration must be in the future and at most ${SCHEDULE_MAX_LIFETIME_SECONDS} s ahead`)
+    }
     const mint = new TokenMintTransaction()
       .setTokenId(TokenId.fromString(tokenId))
       .addMetadata(Buffer.from(metadata, 'utf8'))
     const response = await new ScheduleCreateTransaction()
       .setScheduledTransaction(mint)
       .setScheduleMemo(memo)
+      .setExpirationTime(new Timestamp(expiresAt, 0))
+      .setWaitForExpiry(false)
+      .setMaxTransactionFee(Hbar.fromTinybars(SCHEDULE_CREATE_MAX_FEE_TINYBAR.toString()))
       .execute(this.client!)
     const receipt = await response.getReceiptQuery().setValidateStatus(false).execute(this.client!)
     const status = receipt.status.toString()
@@ -187,22 +279,46 @@ export class HederaService implements EscrowLedger, CertificateLedger {
     }
   }
 
+  /** Account that signs and pays the server's transactions (the certificate token treasury). */
+  operatorAccountId(): string {
+    return this.client!.operatorAccountId!.toString()
+  }
+
+  // Transfers one NFT serial from the treasury (the operator, which signs) to the producer. The transaction id is
+  // handed to onPrepared before sending; if it throws, nothing is sent.
+  async transferNft(tokenId: string, serialNumber: number, from: string, to: string, onPrepared: (transactionId: string) => Promise<void>) {
+    if (!ENTITY_ID.test(tokenId) || !ENTITY_ID.test(from) || !ENTITY_ID.test(to)) throw new Error('Malformed token or account id')
+    if (!Number.isSafeInteger(serialNumber) || serialNumber < 1) throw new Error(`Malformed serial number: ${serialNumber}`)
+    const transaction = new TransferTransaction()
+      .setTransactionId(TransactionId.generate(this.client!.operatorAccountId!))
+      .addNftTransfer(new NftId(TokenId.fromString(tokenId), serialNumber), AccountId.fromString(from), AccountId.fromString(to))
+      .setMaxTransactionFee(Hbar.fromTinybars(NFT_TRANSFER_MAX_FEE_TINYBAR.toString()))
+      .freezeWith(this.client!)
+    const transactionId = transaction.transactionId!.toString()
+    await onPrepared(transactionId)
+    const response = await transaction.execute(this.client!)
+    const receipt = await response.getReceiptQuery().setValidateStatus(false).execute(this.client!)
+    const status = receipt.status.toString()
+    const hash = response.transactionHash
+    return { transactionId, status, transactionHash: status === 'SUCCESS' && hash?.length ? toHex(hash) : null }
+  }
+
   // CertificateLedger: outcome of a scheduled mint from the Mirror Node.
   async findScheduledMint(scheduleId: string): Promise<ScheduledMint> {
     if (!ENTITY_ID.test(scheduleId)) throw new Error(`Malformed schedule id: ${scheduleId}`)
-    const base = mirrorBaseUrl()
-    const response = await fetch(`${base}/api/v1/schedules/${scheduleId}`)
+    const base = resolveMirrorUrl()
+    const response = await fetchWithTimeout(`${base}/api/v1/schedules/${scheduleId}`)
     if (!response.ok) throw new Error(`Mirror Node returned ${response.status} for schedule ${scheduleId}`)
-    const schedule = await response.json() as { deleted?: boolean; executed_timestamp?: string | null; expiration_time?: string | null }
+    const schedule = await response.json() as MirrorSchedule
     if (schedule.deleted) return { status: 'deleted' }
 
     if (!schedule.executed_timestamp) {
-      const expiresAt = schedule.expiration_time ? Math.floor(Number(schedule.expiration_time)) : null
-      if (expiresAt !== null && Date.now() / 1000 > expiresAt) return { status: 'expired' }
+      const expiresAt = scheduleExpiry(schedule)
+      if (Date.now() / 1000 > expiresAt) return { status: 'expired' }
       return { status: 'pending', expiresAt }
     }
 
-    const txResponse = await fetch(`${base}/api/v1/transactions?timestamp=${schedule.executed_timestamp}`)
+    const txResponse = await fetchWithTimeout(`${base}/api/v1/transactions?timestamp=${schedule.executed_timestamp}`)
     if (!txResponse.ok) throw new Error(`Mirror Node returned ${txResponse.status} for the executed schedule ${scheduleId}`)
     const body = await txResponse.json() as { transactions?: Array<Record<string, any>> }
     const tx = (body.transactions ?? [])[0]
@@ -223,246 +339,15 @@ export class HederaService implements EscrowLedger, CertificateLedger {
   async getNftMetadata(tokenId: string, serialNumber: number): Promise<string | null> {
     if (!ENTITY_ID.test(tokenId)) throw new Error(`Malformed token id: ${tokenId}`)
     if (!Number.isSafeInteger(serialNumber) || serialNumber < 1) throw new Error(`Malformed serial number: ${serialNumber}`)
-    const response = await fetch(`${mirrorBaseUrl()}/api/v1/tokens/${tokenId}/nfts/${serialNumber}`)
+    const response = await fetchWithTimeout(`${resolveMirrorUrl()}/api/v1/tokens/${tokenId}/nfts/${serialNumber}`)
     if (response.status === 404) return null
     if (!response.ok) throw new Error(`Mirror Node returned ${response.status} for ${tokenId} serial ${serialNumber}`)
     const nft = await response.json() as { metadata?: string }
     return Buffer.from(String(nft.metadata ?? ''), 'base64').toString('utf8')
   }
 
-  // EscrowLedger: read-only call; returns the raw ABI-encoded result.
+  // EscrowLedger: read-only call through the Mirror Node (free); returns the raw ABI-encoded result.
   async query(contractAddress: string, callData: string): Promise<string> {
-    const result = await new ContractCallQuery()
-      .setContractId(ContractId.fromEvmAddress(0, 0, contractAddress))
-      .setGas(ESCROW_QUERY_GAS)
-      .setFunctionParameters(Buffer.from(callData.slice(2), 'hex'))
-      .execute(this.client!)
-    return toHex(result.bytes)
-  }
-
-  async createAgreementWithSystem(agreementHash: string, producerAddress: string, baseValue: number, hectares: number): Promise<{ agreementId: number, transactionId: string }> {
-    try {
-      let contractAddress: string
-      if (producerAddress.startsWith('0.0.')) {
-        const accountId = AccountId.fromString(producerAddress)
-        contractAddress = accountId.toSolidityAddress()
-      } else {
-        contractAddress = producerAddress
-      }
-
-      const transaction = new ContractExecuteTransaction()
-        .setContractId(this.contractId!)
-        .setGas(200000)
-        .setFunction(
-          'createAgreement',
-          new ContractFunctionParameters()
-            .addBytes32(sha256HexToBytes32(agreementHash))
-            .addAddress(contractAddress)
-            .addUint256(baseValue)
-            .addUint256(hectares)
-        )
-      
-      const serverTransactionId = TransactionId.generate(this.accountId!)
-      transaction.setTransactionId(serverTransactionId)
-      
-      const response = await transaction.execute(this.client!)
-      const receipt = await response.getReceipt(this.client!)
-      const record = await response.getRecord(this.client!)
-      const transactionId = record.transactionId?.toString()
-
-      // The agreement ID is the contract's return value. A missing or out-of-range result must
-      // fail loudly: defaulting to 0 would bind this agreement to on-chain agreement #0.
-      const functionResult = record.contractFunctionResult
-      if (!functionResult) {
-        throw new Error(`createAgreement returned no function result (transaction ${transactionId ?? 'unknown'})`)
-      }
-      const result = functionResult.getUint256(0)
-      const agreementId = result == null ? NaN : Number(result.toString())
-      if (!Number.isSafeInteger(agreementId) || agreementId < 0) {
-        throw new Error(`createAgreement returned an invalid agreement ID (transaction ${transactionId ?? 'unknown'})`)
-      }
-
-      return {
-        agreementId,
-        transactionId: transactionId
-      }
-    } catch (error) {
-      throw error
-    }
-  }
-
-  async requestPayment(agreementId: number, auditHash: string): Promise<TransactionRecord> {
-    try {
-      const transaction = new ContractExecuteTransaction()
-        .setContractId(this.contractId!)
-        .setGas(200000)
-        .setFunction(
-          'requestPayment',
-          new ContractFunctionParameters()
-            .addUint256(agreementId)
-            .addBytes32(sha256HexToBytes32(auditHash))
-        )
-
-      const frozenTransaction = await transaction.freezeWith(this.client!)
-      const response = await frozenTransaction.execute(this.client!)
-      const receipt = await response.getReceipt(this.client!)
-      const record = await response.getRecord(this.client!)
-
-      return record
-    } catch (error) {
-      throw error
-    }
-  }
-
-  async submitValidatedBatch(agreementId: number, auditHash: string, score: number): Promise<TransactionRecord> {
-    try {
-      const transaction = new ContractExecuteTransaction()
-        .setContractId(this.contractId!)
-        .setGas(200000)
-        .setFunction(
-          'submitValidatedBatch',
-          new ContractFunctionParameters()
-            .addUint256(agreementId)
-            .addBytes32(sha256HexToBytes32(auditHash))
-            .addUint256(score)
-        )
-
-      const frozenTransaction = await transaction.freezeWith(this.client!)
-      const response = await frozenTransaction.execute(this.client!)
-      const receipt = await response.getReceipt(this.client!)
-      const record = await response.getRecord(this.client!)
-
-      const accountId = record.transactionId.accountId?.toString()
-      const validStart = record.transactionId.validStart
-      const transactionId = `${accountId}@${validStart.seconds}.${validStart.nanos}`
-      
-      console.log('HederaService - Transaction details:', {
-        accountId,
-        validStart: validStart.toString(),
-        transactionId,
-        receiptStatus: receipt.status
-      })
-      
-      return {
-        ...receipt,
-        transactionHash: transactionId,
-        transactionId: record.transactionId
-      } as any
-    } catch (error) {
-      throw error
-    }
-  }
-
-  async verifyTransaction(transactionHash: string): Promise<{
-    status: string
-    success: boolean
-    details?: any
-  }> {
-    try {
-      const transactionId = TransactionId.fromString(transactionHash)
-      const record = await new TransactionRecordQuery()
-        .setTransactionId(transactionId)
-        .execute(this.client!)
-      
-      const status = record.receipt?.status?.toString() || 'UNKNOWN'
-      const success = status === 'SUCCESS'
-      
-      return {
-        status,
-        success,
-        details: {
-          consensusTimestamp: record.consensusTimestamp,
-          transactionId: record.transactionId,
-          receipt: record.receipt
-        }
-      }
-    } catch (error) {
-      return {
-        status: 'ERROR',
-        success: false,
-        details: { error: error instanceof Error ? error.message : 'Unknown error' }
-      }
-    }
-  }
-
-  async recordAudit(auditHash: string): Promise<TransactionRecord> {
-    try {
-      const transaction = new ContractExecuteTransaction()
-        .setContractId(this.contractId!)
-        .setGas(200000)
-        .setFunction(
-          'recordAudit',
-          new ContractFunctionParameters()
-            .addBytes32(sha256HexToBytes32(auditHash))
-        )
-
-      const frozenTransaction = await transaction.freezeWith(this.client!)
-      const response = await frozenTransaction.execute(this.client!)
-      const receipt = await response.getReceipt(this.client!)
-      const record = await response.getRecord(this.client!)
-
-      return record
-    } catch (error) {
-      throw error
-    }
-  }
-
-  async getAgreement(agreementId: number): Promise<AgreementData> {
-    try {
-      const query = new ContractCallQuery()
-        .setContractId(this.contractId!)
-        .setGas(200000)
-        .setFunction(
-          'getAgreement',
-          new ContractFunctionParameters().addUint256(agreementId)
-        )
-
-      const response = await query.execute(this.client!)
-      const result = (response as any).getContractFunctionResult()
-
-      return {
-        agreementHash: result.getBytes32(0),
-        producer: result.getAddress(1),
-        baseValue: result.getUint256(2),
-        hectares: result.getUint256(3),
-        isActive: result.getBool(4),
-        createdAt: result.getUint256(5)
-      }
-    } catch (error) {
-      console.error('Error getting agreement from Hedera:', error)
-      throw error
-    }
-  }
-
-
-  async getAccountBalance(accountId: string): Promise<string> {
-    try {
-      const balance = await new AccountBalanceQuery()
-        .setAccountId(AccountId.fromString(accountId))
-        .execute(this.client!)
-
-      return balance.hbars.toString()
-    } catch (error) {
-      throw error
-    }
-  }
-
-  async getAccountInfo(accountId: string): Promise<any> {
-    try {
-      const accountInfo = await new AccountInfoQuery()
-        .setAccountId(AccountId.fromString(accountId))
-        .execute(this.client!)
-
-      return {
-        accountId: accountInfo.accountId.toString(),
-        balance: accountInfo.balance.toString(),
-        key: accountInfo.key.toString(),
-        isDeleted: accountInfo.isDeleted,
-        proxyAccountId: accountInfo.proxyAccountId?.toString(),
-        proxyReceived: accountInfo.proxyReceived.toString()
-      }
-    } catch (error) {
-      throw error
-    }
+    return this.mirror().query(contractAddress, callData)
   }
 }

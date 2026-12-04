@@ -1,0 +1,368 @@
+{
+  "network": "testnet",
+  "chainId": 296,
+  "accounts": {
+    "admin": {
+      "id": "0.0.11173444",
+      "evmAddress": "0x0000000000000000000000000000000000aa7e44",
+      "key": "threshold 2-of-3 (ED25519 test keys)",
+      "createTx": {
+        "transactionId": "0.0.10943240@1792985650.233718319",
+        "status": "SUCCESS",
+        "feeTinybar": "90944129"
+      }
+    },
+    "financialManager": {
+      "id": "0.0.11173445",
+      "evmAddress": "0x3a64e56bc635ef3dcd716ae2580d632fd1f57efa",
+      "key": "ECDSA (alias)",
+      "createTx": {
+        "transactionId": "0.0.10943240@1792985649.767685058",
+        "status": "SUCCESS",
+        "feeTinybar": "64960092"
+      }
+    },
+    "oracle": {
+      "id": "0.0.11173447",
+      "evmAddress": "0x0eb50f36e87c8c53d4b481a7c8ec0c8a96df257c",
+      "key": "ECDSA (alias)",
+      "createTx": {
+        "transactionId": "0.0.10943240@1792985651.585032986",
+        "status": "SUCCESS",
+        "feeTinybar": "64960092"
+      }
+    },
+    "producer": {
+      "id": "0.0.11173448",
+      "evmAddress": "0xd3480bbee6fe1f6ee8ffcebbecc9f7f259ad0f8d",
+      "key": "ECDSA (alias)",
+      "createTx": {
+        "transactionId": "0.0.10943240@1792985655.112889616",
+        "status": "SUCCESS",
+        "feeTinybar": "64960092"
+      }
+    },
+    "funder": {
+      "id": "0.0.11173449",
+      "evmAddress": "0x969a25e77253faf63951791d3d83b454ee759f40",
+      "key": "ECDSA (alias)",
+      "createTx": {
+        "transactionId": "0.0.10943240@1792985654.430290595",
+        "status": "SUCCESS",
+        "feeTinybar": "64960092"
+      }
+    }
+  },
+  "oracleManager": {
+    "id": "0.0.11173523",
+    "evmAddress": "0x0000000000000000000000000000000000aa7e93",
+    "owner": "0.0.10943240",
+    "deployTx": {
+      "transactionId": "0.0.10943240@1792986220.981776525",
+      "status": "SUCCESS",
+      "feeTinybar": "1343982526"
+    },
+    "hashscan": "https://hashscan.io/testnet/contract/0.0.11173523"
+  },
+  "oracleAuthorization": {
+    "oracle": "0x0eb50f36e87c8c53d4b481a7c8ec0c8a96df257c",
+    "tx": {
+      "transactionId": "0.0.10943240@1793012868.191619095",
+      "status": "SUCCESS",
+      "feeTinybar": "10133750"
+    }
+  },
+  "reusedFrom": "hedera-testnet-escrow-v3.json",
+  "escrowUpload": {
+    "fileId": "0.0.11262091",
+    "txs": [
+      {
+        "label": "FileCreate 0-1000",
+        "transactionId": "0.0.10943240@1793512075.542503839",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 1000-2000",
+        "transactionId": "0.0.10943240@1793512080.074472061",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 2000-3000",
+        "transactionId": "0.0.10943240@1793512081.016604721",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 3000-4000",
+        "transactionId": "0.0.10943240@1793512082.883171965",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 4000-5000",
+        "transactionId": "0.0.10943240@1793512086.073604298",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 5000-6000",
+        "transactionId": "0.0.10943240@1793512088.112408223",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 6000-7000",
+        "transactionId": "0.0.10943240@1793512088.019820754",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 7000-8000",
+        "transactionId": "0.0.10943240@1793512091.678017278",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 8000-9000",
+        "transactionId": "0.0.10943240@1793512092.728833319",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 9000-10000",
+        "transactionId": "0.0.10943240@1793512092.287121661",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 10000-11000",
+        "transactionId": "0.0.10943240@1793512092.264208080",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 11000-12000",
+        "transactionId": "0.0.10943240@1793512095.035883405",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 12000-13000",
+        "transactionId": "0.0.10943240@1793512097.581450073",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 13000-13138",
+        "transactionId": "0.0.10943240@1793512100.536812256",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      }
+    ],
+    "totalBytes": 13138,
+    "ledgerBytes": 13138,
+    "verified": true,
+    "deleteTx": {
+      "transactionId": "0.0.10943240@1793512125.800484970",
+      "status": "SUCCESS",
+      "feeTinybar": "9740213"
+    }
+  },
+  "escrow": {
+    "id": "0.0.11262099",
+    "evmAddress": "0x0000000000000000000000000000000000abd893",
+    "adminKey": "threshold 2-of-3 (same keys as the admin account)",
+    "constructor": [
+      "0x0000000000000000000000000000000000aa7e93",
+      "0x0000000000000000000000000000000000aa7e44",
+      "0x3a64e56bc635ef3dcd716ae2580d632fd1f57efa",
+      900
+    ],
+    "bytecodeFile": "0.0.11262091",
+    "deployTx": {
+      "transactionId": "0.0.10943240@1793512127.011928327",
+      "status": "SUCCESS",
+      "feeTinybar": "1598486321"
+    },
+    "hashscan": "https://hashscan.io/testnet/contract/0.0.11262099",
+    "bytecodeCheck": {
+      "pinnedSha256Matches": true,
+      "mirrorBytecodeBytes": 6569
+    }
+  },
+  "gateUpload": {
+    "fileId": "0.0.11262102",
+    "txs": [
+      {
+        "label": "FileCreate 0-1000",
+        "transactionId": "0.0.10943240@1793512157.235201775",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 1000-2000",
+        "transactionId": "0.0.10943240@1793512159.508876791",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 2000-3000",
+        "transactionId": "0.0.10943240@1793512159.216898217",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 3000-4000",
+        "transactionId": "0.0.10943240@1793512162.100375449",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 4000-5000",
+        "transactionId": "0.0.10943240@1793512166.027297302",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 5000-6000",
+        "transactionId": "0.0.10943240@1793512165.743659564",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 6000-7000",
+        "transactionId": "0.0.10943240@1793512167.012463744",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 7000-8000",
+        "transactionId": "0.0.10943240@1793512170.266232760",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 8000-9000",
+        "transactionId": "0.0.10943240@1793512172.065921180",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 9000-10000",
+        "transactionId": "0.0.10943240@1793512170.888743609",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 10000-11000",
+        "transactionId": "0.0.10943240@1793512175.819326355",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 11000-12000",
+        "transactionId": "0.0.10943240@1793512178.355222676",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 12000-13000",
+        "transactionId": "0.0.10943240@1793512180.549747669",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      },
+      {
+        "label": "FileAppend 13000-13984",
+        "transactionId": "0.0.10943240@1793512182.315844740",
+        "status": "SUCCESS",
+        "feeTinybar": "69572960"
+      }
+    ],
+    "totalBytes": 13984,
+    "ledgerBytes": 13984,
+    "verified": true,
+    "deleteTx": {
+      "transactionId": "0.0.10943240@1793512207.213957811",
+      "status": "SUCCESS",
+      "feeTinybar": "9740213"
+    }
+  },
+  "gate": {
+    "id": "0.0.11262116",
+    "evmAddress": "0x0000000000000000000000000000000000abd8a4",
+    "owner": "0.0.10943240",
+    "constructor": [
+      "0x0000000000000000000000000000000000abd893",
+      7776000
+    ],
+    "bytecodeFile": "0.0.11262102",
+    "deployTx": {
+      "transactionId": "0.0.10943240@1793512208.359467072",
+      "status": "SUCCESS",
+      "feeTinybar": "1569674858"
+    },
+    "hashscan": "https://hashscan.io/testnet/contract/0.0.11262116",
+    "bytecodeCheck": {
+      "pinnedSha256Matches": true,
+      "mirrorBytecodeBytes": 6992
+    }
+  },
+  "financialManagerSet": {
+    "args": [
+      "0x0000000000000000000000000000000000abd8a4"
+    ],
+    "signedBy": "2 of 3 admin keys",
+    "tx": {
+      "transactionId": "0.0.11173444@1793512237.805652239",
+      "status": "SUCCESS",
+      "feeTinybar": "3626730"
+    }
+  },
+  "mandateDraft": {
+    "mandateId": "0xda66c5c5ef4b5a6b22c1831c60aa74120d1f6d22016d0be57c833203dbfe87a1",
+    "documentFile": "mandate-da66c5c5ef4b5a6b22c1831c60aa74120d1f6d22016d0be57c833203dbfe87a1.json"
+  },
+  "mandate": {
+    "signedBy": "2 of 3 admin keys",
+    "tx": {
+      "transactionId": "0.0.11173444@1793512281.506714298",
+      "status": "SUCCESS",
+      "feeTinybar": "12558858"
+    },
+    "mandateId": "0xda66c5c5ef4b5a6b22c1831c60aa74120d1f6d22016d0be57c833203dbfe87a1",
+    "documentFile": "mandate-da66c5c5ef4b5a6b22c1831c60aa74120d1f6d22016d0be57c833203dbfe87a1.json",
+    "document": {
+      "autonomyLimit": null,
+      "chainId": 296,
+      "delegates": [
+        {
+          "account": "0.0.11173445",
+          "address": "0x3a64e56bc635ef3dcd716ae2580d632fd1f57efa",
+          "kind": "human"
+        }
+      ],
+      "escrow": "0x0000000000000000000000000000000000abd893",
+      "evidenceRule": "the decision names the audit document whose SHA-256 is the period auditHash",
+      "format": "coorre-mandate/1",
+      "gate": "0x0000000000000000000000000000000000abd8a4",
+      "hostId": "wata",
+      "issuer": "0x0000000000000000000000000000000000aa7e44",
+      "quorum": 1,
+      "scope": {
+        "agreements": "all",
+        "modes": [
+          "HYBRID"
+        ],
+        "verdicts": [
+          "approve",
+          "reject",
+          "review"
+        ]
+      },
+      "validFrom": 1793512284,
+      "validUntil": 1801288284
+    }
+  }
+}

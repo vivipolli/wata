@@ -9,17 +9,16 @@ process.env.NODE_ENV = 'test'
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'file:./data/test-db.sqlite'
 process.env.PORT = '0'
 
+// Every database suite shares one SQLite file and wipes its tables (jest.config.js maxWorkers: 1). A run with
+// more workers (e.g. `npm test -- --maxWorkers=2`) makes suites delete each other's rows and fail at random.
+if (Number(process.env.JEST_WORKER_ID ?? '1') > 1) {
+  throw new Error('The database test suites must run in a single worker: do not pass --maxWorkers to npm test')
+}
+
 let prisma: PrismaClient
 
 beforeAll(async () => {
-  // Ensure test database schema is up-to-date
-  const { execSync } = await import('child_process')
-  // --accept-data-loss: adding a unique index makes prisma prompt even when no duplicates exist.
-  // This only ever targets the throwaway test database, which the suites wipe anyway.
-  // --skip-generate: regenerating the client here rewrites node_modules while other suites load it;
-  // the client comes from `npx prisma generate`.
-  execSync('DATABASE_URL=file:./data/test-db.sqlite npx prisma db push --accept-data-loss --skip-generate', { stdio: 'inherit' })
-  
+  // The schema is applied once per run by __tests__/globalSetup.cjs
   // Create Prisma client after migrations
   prisma = new PrismaClient({
     datasources: {
@@ -37,18 +36,13 @@ afterAll(async () => {
 })
 
 export async function prismaCleanup() {
-  try {
-    await prisma.$transaction([
-      prisma.audit_records.deleteMany(),
-      prisma.investments.deleteMany(),
-      prisma.oracle_logs.deleteMany(),
-      prisma.payments.deleteMany(),
-      prisma.readings.deleteMany(),
-      prisma.batches.deleteMany(),
-      prisma.agreements.deleteMany(),
-      prisma.users.deleteMany()
-    ])
-  } catch (error) {
-    console.log('Database cleanup completed (some tables may not exist yet)')
-  }
+  // A failed cleanup must fail the test that relies on a clean database, not be logged and ignored
+  await prisma.$transaction([
+    prisma.investments.deleteMany(),
+    prisma.oracle_logs.deleteMany(),
+    prisma.payments.deleteMany(),
+    prisma.batches.deleteMany(),
+    prisma.agreements.deleteMany(),
+    prisma.users.deleteMany()
+  ])
 }

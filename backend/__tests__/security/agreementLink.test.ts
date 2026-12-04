@@ -33,14 +33,14 @@ let app: express.Application
 function localAgreement(overrides: Record<string, unknown> = {}) {
   return {
     id: 17, producer_address: '0x742d35Cc6639C0532fEb217F5e4B9af48Bf9bA2A', period_amount: AMOUNT,
-    score_threshold: 70, governance_mode: 'AUTO', blockchain_id: null, ...overrides
+    score_threshold: 70, period_count: 12, governance_mode: 'AUTO', blockchain_id: null, investor_address: '0x969a25e77253faf63951791d3d83b454ee759f40', ...overrides
   }
 }
 
 function onchainAgreement(overrides: Record<string, unknown> = {}) {
   return {
-    producer: PRODUCER, funder: '0x0000000000000000000000000000000000000000', periodAmount: AMOUNT,
-    scoreThreshold: 70, mode: 'AUTO', active: true, deposited: '0', released: '0', refunded: '0', committed: '0', ...overrides
+    producer: PRODUCER, funder: '0x969a25e77253faf63951791d3d83b454ee759f40', periodAmount: AMOUNT,
+    scoreThreshold: 70, mode: 'AUTO', active: true, deposited: '0', released: '0', refunded: '0', committed: '0', periodCount: 12, periodsOpened: 0, ...overrides
   }
 }
 
@@ -72,6 +72,21 @@ describe('POST /api/agreements/:id/link-onchain', () => {
     expect(res.body.data).toMatchObject({ id: 17, blockchainId: 0 })
   })
 
+  it('links an agreement stored before the escrow v3.2 (no local period count) without comparing it', async () => {
+    db.getAgreement.mockResolvedValueOnce(localAgreement({ period_count: null }))
+    escrow.getAgreement.mockResolvedValueOnce(onchainAgreement({ periodCount: 99 }))
+
+    const res = await link({ onchainAgreementId: 0 })
+
+    expect(res.status).toBe(200)
+  })
+
+  it('names the period count in the mismatch list', async () => {
+    escrow.getAgreement.mockResolvedValueOnce(onchainAgreement({ periodCount: 24 }))
+    const res = await link({ onchainAgreementId: 4 })
+    expect(res.body.data.mismatches).toEqual(['periodCount'])
+  })
+
   it('is restricted to MANAGER', async () => {
     const res = await link({ onchainAgreementId: 0 }, INVESTOR)
     expect(res.status).toBe(403)
@@ -80,8 +95,10 @@ describe('POST /api/agreements/:id/link-onchain', () => {
 
   it.each([
     ['another producer', { producer: '0x0000000000000000000000000000000000000bad' }],
+    ['another funder (agreement taken over or mistyped)', { funder: '0x0000000000000000000000000000000000000bad' }],
     ['another amount', { periodAmount: '999' }],
     ['another threshold', { scoreThreshold: 50 }],
+    ['another period count', { periodCount: 24 }],
     ['another governance mode', { mode: 'HYBRID' }],
     ['an inactive agreement', { active: false }]
   ])('refuses an on-chain agreement with %s', async (_label, override) => {
@@ -90,6 +107,8 @@ describe('POST /api/agreements/:id/link-onchain', () => {
     const res = await link({ onchainAgreementId: 4 })
 
     expect(res.status).toBe(409)
+    expect(res.body.data.code).toBe('TERMS_MISMATCH')
+    expect(res.body.data.mismatches.length).toBeGreaterThan(0)
     expect(db.linkAgreementOnchain).not.toHaveBeenCalled()
   })
 
@@ -99,6 +118,7 @@ describe('POST /api/agreements/:id/link-onchain', () => {
     const res = await link({ onchainAgreementId: 4 })
 
     expect(res.status).toBe(409)
+    expect(res.body.data.code).toBe('ALREADY_LINKED')
     expect(escrow.getAgreement).not.toHaveBeenCalled()
     expect(db.linkAgreementOnchain).not.toHaveBeenCalled()
   })
@@ -108,13 +128,19 @@ describe('POST /api/agreements/:id/link-onchain', () => {
     expect((await link({ onchainAgreementId: 4 })).status).toBe(409)
 
     db.linkAgreementOnchain.mockRejectedValueOnce(Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }))
-    expect((await link({ onchainAgreementId: 4 })).status).toBe(409)
+    const elsewhere = await link({ onchainAgreementId: 4 })
+    expect(elsewhere.status).toBe(409)
+    expect(elsewhere.body.data.code).toBe('ONCHAIN_ALREADY_LINKED')
   })
 
   it('refuses a local agreement without escrow terms or with a non-EVM producer address', async () => {
     db.getAgreement.mockResolvedValueOnce(localAgreement({ period_amount: null }))
     expect((await link({ onchainAgreementId: 4 })).status).toBe(409)
     db.getAgreement.mockResolvedValueOnce(localAgreement({ producer_address: '0.0.123456' }))
+    expect((await link({ onchainAgreementId: 4 })).status).toBe(409)
+    db.getAgreement.mockResolvedValueOnce(localAgreement({ investor_address: null }))
+    expect((await link({ onchainAgreementId: 4 })).status).toBe(409)
+    db.getAgreement.mockResolvedValueOnce(localAgreement({ investor_address: '0.0.98765' }))
     expect((await link({ onchainAgreementId: 4 })).status).toBe(409)
     expect(db.linkAgreementOnchain).not.toHaveBeenCalled()
   })

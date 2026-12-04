@@ -7,7 +7,6 @@
 import crypto from 'crypto'
 
 // The HFS/HCS modules build SDK clients from the environment on import (route test below)
-jest.mock('../../src/services/hfs', () => ({ hfsService: {} }))
 jest.mock('../../src/services/hcs', () => ({ hcsService: {} }))
 import fs from 'fs'
 import path from 'path'
@@ -34,6 +33,7 @@ let db: any
 let escrow: any
 let audit: any
 let oracle: ScorePeriodOracle
+let logFailure: jest.Mock
 
 beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -43,18 +43,46 @@ beforeEach(() => {
     reserveScoreBatch: jest.fn(async () => ({ batchId: 21, resumed: false })),
     updateBatchStatus: jest.fn(async () => undefined),
     createOracleLog: jest.fn(async () => 1),
-    attachBatchLedgerReferences: jest.fn(async () => undefined)
+    attachBatchLedgerReferences: jest.fn(async () => undefined),
+    getOracleLogForBatchAction: jest.fn(async () => null)
   }
-  escrow = { submitBatch: jest.fn(async () => ({ transactionId: TX_ID, transactionHash: TX_HASH, state: 'Approved' })) }
+  escrow = {
+    submitBatch: jest.fn(async (_input: unknown, onPrepared?: (id: string) => Promise<void>) => {
+      if (onPrepared) await onPrepared(TX_ID)
+      return { transactionId: TX_ID, transactionHash: TX_HASH, state: 'Approved' }
+    }),
+    getPeriod: jest.fn(async () => ({ state: 'None', auditHash: '00'.repeat(32), score: 0, scoreVersion: 0, approvalDeadline: 0 })),
+    transactionOutcome: jest.fn(async () => ({ status: 'not_found' }))
+  }
   audit = { publishAuditRecord: jest.fn(async () => '0.0.7@1.2') }
   oracle = new ScorePeriodOracle(db, () => escrow, async () => audit)
+  logFailure = jest.fn()
 })
 
 afterEach(() => jest.restoreAllMocks())
 
+describe('ScorePeriodOracle.previewPeriod', () => {
+  it('gives the same score as the submission without reserving a batch or touching the ledger', async () => {
+    const preview: any = await oracle.previewPeriod(1, FROM, TO)
+    expect(preview.status).toBe('preview')
+    expect(preview.measurements).toBe(stored.length)
+    expect(db.reserveScoreBatch).not.toHaveBeenCalled()
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+    expect(audit.publishAuditRecord).not.toHaveBeenCalled()
+    const submitted: any = await oracle.scorePeriod(1, FROM, TO, logFailure)
+    expect(preview.report.onchainScore).toBe(submitted.onchainScore)
+  })
+
+  it('refuses a preview with the same checks as the submission', async () => {
+    db.getAgreement.mockResolvedValueOnce({ id: 1, blockchain_id: null, station_code: 'MC0002' })
+    await expect(oracle.previewPeriod(1, FROM, TO)).rejects.toMatchObject({ code: 'NOT_READY' })
+    await expect(oracle.previewPeriod(1, TO, FROM)).rejects.toMatchObject({ code: 'INVALID_PERIOD' })
+  })
+})
+
 describe('ScorePeriodOracle.scorePeriod', () => {
   it('scores the station period with the pilot rule and submits it with the rule version', async () => {
-    const outcome = await oracle.scorePeriod(1, FROM, TO)
+    const outcome = await oracle.scorePeriod(1, FROM, TO, logFailure)
 
     expect(db.getMeasurements).toHaveBeenCalledWith('MC0002', FROM, TO)
     expect(outcome).toMatchObject({ status: 'submitted', batchId: 21, periodId: 21, transactionId: TX_ID })
@@ -65,7 +93,7 @@ describe('ScorePeriodOracle.scorePeriod', () => {
   })
 
   it('puts on-chain the SHA-256 of the stored canonical audit document', async () => {
-    const outcome: any = await oracle.scorePeriod(1, FROM, TO)
+    const outcome: any = await oracle.scorePeriod(1, FROM, TO, logFailure)
 
     const reserved = db.reserveScoreBatch.mock.calls[0][0]
     const digest = crypto.createHash('sha256').update(reserved.auditDocument).digest('hex')
@@ -81,16 +109,16 @@ describe('ScorePeriodOracle.scorePeriod', () => {
   })
 
   it('gives the same audit hash for the same measurements in any order', async () => {
-    await oracle.scorePeriod(1, FROM, TO)
+    await oracle.scorePeriod(1, FROM, TO, logFailure)
     db.getMeasurements.mockResolvedValueOnce([...stored].reverse())
-    await oracle.scorePeriod(1, FROM, TO)
+    await oracle.scorePeriod(1, FROM, TO, logFailure)
     expect(db.reserveScoreBatch.mock.calls[1][0].auditHash).toBe(db.reserveScoreBatch.mock.calls[0][0].auditHash)
   })
 
   it('sends nothing on-chain when the period has no score', async () => {
     db.getMeasurements.mockResolvedValueOnce(stored.filter((m: any) => m.parameter !== 'nitrato_mg_L_N'))
 
-    const outcome: any = await oracle.scorePeriod(1, FROM, TO)
+    const outcome: any = await oracle.scorePeriod(1, FROM, TO, logFailure)
 
     expect(outcome.status).toBe('no_score')
     expect(outcome.report.status).toBe('insufficient_coverage')
@@ -100,7 +128,7 @@ describe('ScorePeriodOracle.scorePeriod', () => {
 
   it('refuses a period overlapping another period of the agreement', async () => {
     db.reserveScoreBatch.mockResolvedValueOnce({ overlap: 9 })
-    await expect(oracle.scorePeriod(1, FROM, TO)).rejects.toMatchObject({ code: 'OVERLAP' })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure)).rejects.toMatchObject({ code: 'OVERLAP' })
     expect(escrow.submitBatch).not.toHaveBeenCalled()
   })
 
@@ -109,28 +137,93 @@ describe('ScorePeriodOracle.scorePeriod', () => {
     ['agreement not linked on-chain', { id: 1, blockchain_id: null, station_code: 'MC0002' }]
   ])('refuses an %s', async (_label, agreement) => {
     db.getAgreement.mockResolvedValueOnce(agreement)
-    await expect(oracle.scorePeriod(1, FROM, TO)).rejects.toMatchObject({ code: 'NOT_READY' })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure)).rejects.toMatchObject({ code: 'NOT_READY' })
     expect(db.getMeasurements).not.toHaveBeenCalled()
   })
 
   it('refuses an inverted period', async () => {
-    await expect(oracle.scorePeriod(1, TO, FROM)).rejects.toBeInstanceOf(ScorePeriodError)
+    await expect(oracle.scorePeriod(1, TO, FROM, logFailure)).rejects.toBeInstanceOf(ScorePeriodError)
     expect(db.getMeasurements).not.toHaveBeenCalled()
   })
 
   it('leaves the batch unsubmitted when the escrow call fails, so the same period can be retried', async () => {
     escrow.submitBatch.mockRejectedValueOnce(new Error('CONTRACT_REVERT_EXECUTED'))
-    await expect(oracle.scorePeriod(1, FROM, TO)).rejects.toMatchObject({ code: 'LEDGER' })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure)).rejects.toMatchObject({ code: 'LEDGER' })
     expect(db.updateBatchStatus).not.toHaveBeenCalled()
   })
 
   it('publishes the audit hash to HCS without undoing the submission when HCS fails', async () => {
-    await oracle.scorePeriod(1, FROM, TO)
+    await oracle.scorePeriod(1, FROM, TO, logFailure)
     expect(audit.publishAuditRecord).toHaveBeenCalledWith(expect.objectContaining({ batchId: 21, auditHash: expect.any(String), transactionHash: TX_HASH }))
     expect(db.attachBatchLedgerReferences).toHaveBeenCalledWith(21, { hcsTransactionId: '0.0.7@1.2' })
 
     audit.publishAuditRecord.mockRejectedValueOnce(new Error('hcs down'))
-    await expect(oracle.scorePeriod(1, FROM, TO)).resolves.toMatchObject({ status: 'submitted' })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure)).resolves.toMatchObject({ status: 'submitted', hcsPublished: false })
+    // The failure goes to the request logger (request id), never to a bare console line or nowhere
+    expect(logFailure).toHaveBeenCalledWith(expect.stringContaining('hcs'), expect.objectContaining({ message: 'hcs down' }))
+    expect(console.error).not.toHaveBeenCalled()
+  })
+
+  it('records the transaction id before sending, so a lost outcome can be found on the ledger', async () => {
+    await oracle.scorePeriod(1, FROM, TO, logFailure)
+    expect(db.createOracleLog).toHaveBeenCalledWith({ batchId: 21, action: 'score_period_prepared', details: JSON.stringify({ transactionId: TX_ID }) })
+  })
+})
+
+describe('ScorePeriodOracle.scorePeriod after a lost outcome', () => {
+  const NOW = 1_800_000_000_000
+  const preparedLog = (id: string) => ({ details: JSON.stringify({ transactionId: id }) })
+  const hashOf = () => db.reserveScoreBatch.mock.calls[0][0].auditHash
+
+  beforeEach(() => {
+    db.reserveScoreBatch.mockResolvedValue({ batchId: 21, resumed: true })
+  })
+
+  it('reconciles a period already on-chain with this audit hash instead of sending it again', async () => {
+    db.getOracleLogForBatchAction.mockResolvedValue(preparedLog(TX_ID))
+    escrow.transactionOutcome.mockResolvedValue({ status: 'success', transactionHash: TX_HASH })
+    escrow.getPeriod.mockImplementation(async () => ({ state: 'PendingApproval', auditHash: hashOf(), score: 80, scoreVersion: 1, approvalDeadline: 1 }))
+
+    const outcome: any = await oracle.scorePeriod(1, FROM, TO, logFailure, () => NOW)
+
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+    expect(escrow.getPeriod).toHaveBeenCalledWith(0, 21)
+    expect(outcome).toMatchObject({ status: 'submitted', reconciled: true, transactionId: TX_ID, transactionHash: TX_HASH, onchainState: 'PendingApproval' })
+    expect(db.updateBatchStatus).toHaveBeenCalledWith(21, 'submitted', expect.any(Date), 21)
+    expect(db.createOracleLog).toHaveBeenCalledWith(expect.objectContaining({ action: 'score_period_reconciled', transactionHash: TX_HASH }))
+  })
+
+  it('refuses when the on-chain period carries another audit hash', async () => {
+    escrow.getPeriod.mockResolvedValue({ state: 'Approved', auditHash: 'ab'.repeat(32), score: 80, scoreVersion: 1, approvalDeadline: 0 })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, () => NOW)).rejects.toMatchObject({ code: 'LEDGER_MISMATCH' })
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+    expect(db.updateBatchStatus).not.toHaveBeenCalled()
+  })
+
+  it('does not resend while the earlier transaction may still reach consensus', async () => {
+    db.getOracleLogForBatchAction.mockResolvedValue(preparedLog('0.0.1013@1800000000.000000001'))
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, () => NOW + 60_000)).rejects.toMatchObject({ code: 'OUTCOME_PENDING' })
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+  })
+
+  it('sends again only when the period is certainly not on-chain', async () => {
+    db.getOracleLogForBatchAction.mockResolvedValue(preparedLog('0.0.1013@1700000000.000000001'))
+    const outcome: any = await oracle.scorePeriod(1, FROM, TO, logFailure, () => NOW)
+    expect(escrow.getPeriod).toHaveBeenCalled()
+    expect(escrow.submitBatch).toHaveBeenCalledTimes(1)
+    expect(outcome).toMatchObject({ status: 'submitted', reconciled: false })
+  })
+
+  it('stops with LEDGER and sends nothing when the period cannot be read', async () => {
+    escrow.getPeriod.mockRejectedValue(new Error('mirror down'))
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, () => NOW)).rejects.toMatchObject({ code: 'LEDGER' })
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+  })
+
+  it('a fresh reservation never reads the ledger first', async () => {
+    db.reserveScoreBatch.mockResolvedValue({ batchId: 21, resumed: false })
+    await oracle.scorePeriod(1, FROM, TO, logFailure, () => NOW)
+    expect(escrow.getPeriod).not.toHaveBeenCalled()
   })
 })
 
@@ -157,16 +250,31 @@ describe('POST /api/oracle/score-period', () => {
 
   it('scores the period and answers 201 when it was submitted, 200 when there is no score', async () => {
     expect((await post({ agreementId: 1, from: '2024-01-01', to: '2024-12-31' })).status).toBe(201)
-    expect(service.scorePeriod).toHaveBeenCalledWith(1, new Date('2024-01-01'), new Date('2024-12-31'))
+    expect(service.scorePeriod).toHaveBeenCalledWith(1, new Date('2024-01-01'), new Date('2024-12-31'), expect.any(Function))
     service.scorePeriod.mockResolvedValueOnce({ status: 'no_score', report: {} })
     expect((await post({ agreementId: 1, from: '2024-01-01', to: '2024-12-31' })).status).toBe(200)
   })
 
   it.each([
-    ['OVERLAP', 409], ['NOT_READY', 409], ['NOT_FOUND', 404], ['INVALID_PERIOD', 400], ['LEDGER', 502]
+    ['OVERLAP', 409], ['NOT_READY', 409], ['NOT_FOUND', 404], ['INVALID_PERIOD', 400], ['LEDGER', 502],
+    ['LEDGER_MISMATCH', 409], ['OUTCOME_PENDING', 409]
   ])('maps %s to HTTP %s', async (code, status) => {
     service.scorePeriod.mockRejectedValueOnce(new ScorePeriodError(code as any, 'x'))
     expect((await post({ agreementId: 1, from: '2024-01-01', to: '2024-12-31' })).status).toBe(status)
+  })
+
+  it('logs a failure that did not stop the submission under the request id of the answer', async () => {
+    service.scorePeriod.mockImplementationOnce(async (_a: number, _f: Date, _t: Date, log: (c: string, e: unknown) => void) => {
+      log('oracle.scorePeriod.hcs batch 21', new Error('hcs down'))
+      return { status: 'submitted', batchId: 21, hcsPublished: false }
+    })
+    const lines: string[] = []
+    ;(console.error as jest.Mock).mockImplementation((line: string) => { lines.push(line) })
+    const res = await post({ agreementId: 1, from: '2024-01-01', to: '2024-12-31' })
+    expect(res.status).toBe(201)
+    expect(res.body.data.hcsPublished).toBe(false)
+    const logged = JSON.parse(lines[0])
+    expect(logged).toMatchObject({ level: 'error', requestId: res.headers['x-request-id'], context: 'oracle.scorePeriod.hcs batch 21' })
   })
 
   it('rejects a malformed body before scoring', async () => {

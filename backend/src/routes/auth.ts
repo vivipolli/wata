@@ -12,6 +12,10 @@ import {
   authRateLimit
 } from '../middleware/validation'
 import { AuthRequest } from '../middleware/auth'
+import { WalletAddressError, WalletAddressService, WALLET_ADDRESS_STATUS } from '../services/walletAddress'
+import { requestIdOf, sendServerError } from '../utils/serverError'
+import { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from '../utils/refreshCookie'
+import { requireSameOriginRequest } from '../middleware/csrf'
 
 const router = Router()
 
@@ -19,6 +23,7 @@ const router = Router()
 let database: PrismaDatabase | null = null
 let authService: AuthService | null = null
 let authMiddleware: any = null
+let walletAddresses: WalletAddressService | null = null
 
 // Initialize database and services
 const initializeServices = async () => {
@@ -27,11 +32,26 @@ const initializeServices = async () => {
     await database.initialize()
     authService = new AuthService(database)
     authMiddleware = authService.getAuthMiddleware()
+    walletAddresses = new WalletAddressService(database)
   }
 }
 
 // Apply rate limiting to auth routes
 const authLimiter = rateLimit(authRateLimit)
+
+// Refresh has its own counter: failed refreshes (forged or revoked tokens) are throttled like failed logins,
+// without a burst of them locking the same IP out of signing in.
+// A request without the cookie guesses nothing (a visitor who never signed in) and is not counted.
+const refreshLimiter = rateLimit({ ...authRateLimit, skip: (req: Request) => readRefreshCookie(req) === null })
+
+// Address challenges count every request (not only failures): each one writes a row.
+const challengeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Too many address challenges, please try again later' }
+})
 
 // Middleware wrapper to ensure services are initialized
 const ensureAuthenticated = async (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -52,24 +72,24 @@ router.post('/register',
     try {
       await initializeServices() // Ensure services are initialized
       
-      const { email, name, password, role, address } = req.body
+      const { email, name, password, role } = req.body
 
       const result = await authService!.register({
         email,
         name,
         password,
-        role,
-        address
+        role
       })
 
       if (result.success) {
+        // The refresh token goes only in the HttpOnly cookie; the access token is kept in memory by the app
+        setRefreshCookie(res, result.refreshToken!, result.refreshExpiresAt!)
         res.status(201).json({
           success: true,
           message: 'User registered successfully',
           data: {
             user: result.user,
-            token: result.token,
-            refreshToken: result.refreshToken
+            token: result.token
           }
         })
       } else {
@@ -79,11 +99,7 @@ router.post('/register',
         })
       }
     } catch (error) {
-      console.error('Registration error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.internalServerError')
     }
   }
 )
@@ -106,13 +122,14 @@ router.post('/login',
       const result = await authService!.login({ email, password })
 
       if (result.success) {
+        // The refresh token goes only in the HttpOnly cookie; the access token is kept in memory by the app
+        setRefreshCookie(res, result.refreshToken!, result.refreshExpiresAt!)
         res.json({
           success: true,
           message: 'Login successful',
           data: {
             user: result.user,
-            token: result.token,
-            refreshToken: result.refreshToken
+            token: result.token
           }
         })
       } else {
@@ -122,56 +139,44 @@ router.post('/login',
         })
       }
     } catch (error) {
-      console.error('Login error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.internalServerError')
     }
   }
 )
 
 /**
  * POST /api/auth/refresh
- * Refresh access token
+ * Rotates the refresh token held in the HttpOnly cookie: answers a new access token (and the user) and sets the
+ * next refresh token in the cookie. A body token is ignored. Same-origin requests only (middleware/csrf.ts).
  */
-router.post('/refresh', async (req: Request, res: Response) => {
+router.post('/refresh', requireSameOriginRequest, refreshLimiter, async (req: Request, res: Response) => {
   try {
     await initializeServices() // Ensure services are initialized
-    
-    const { refreshToken } = req.body
 
+    const refreshToken = readRefreshCookie(req)
     if (!refreshToken) {
-      res.status(400).json({
-        success: false,
-        error: 'Refresh token is required'
-      })
+      res.status(401).json({ success: false, error: 'No session', code: 'NO_SESSION' })
       return
     }
 
     const result = await authService!.refreshToken(refreshToken)
 
     if (result.success) {
+      setRefreshCookie(res, result.refreshToken!, result.refreshExpiresAt!)
       res.json({
         success: true,
         message: 'Token refreshed successfully',
-        data: {
-          token: result.token,
-          refreshToken: result.refreshToken
-        }
+        data: { token: result.token, user: result.user }
       })
+    } else if (result.code === 'REFRESH_RACE') {
+      // Another tab rotated it a moment ago; the browser already holds the new cookie, so the app retries once
+      res.status(409).json({ success: false, error: result.error, code: result.code })
     } else {
-      res.status(401).json({
-        success: false,
-        error: result.error
-      })
+      clearRefreshCookie(res)
+      res.status(401).json({ success: false, error: result.error, code: result.code })
     }
   } catch (error) {
-    console.error('Token refresh error:', error)
-    res.status(500).json({
-      success: false,
-      error: 'Internal server error'
-    })
+    sendServerError(res, error, 'Internal server error', 'auth.internalServerError')
   }
 })
 
@@ -200,11 +205,7 @@ router.get('/profile',
         })
       }
     } catch (error) {
-      console.error('Get profile error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.internalServerError')
     }
   }
 )
@@ -221,10 +222,14 @@ router.put('/profile',
   async (req: AuthRequest, res: Response) => {
     try {
       const userId = req.user!.id
-      const { name, address } = req.body
+      // The wallet address is only set through the signed challenge flow (PUT /update-address).
+      if (req.body?.address !== undefined) {
+        res.status(400).json({ success: false, error: 'The wallet address cannot be changed here; use the wallet link flow' })
+        return
+      }
+      const { name } = req.body
 
-      // Update user in database
-      await database.updateUser(userId, { name, address })
+      await database!.updateUserName(userId, name)
 
       // Get updated user
       const result = await authService.getUserProfile(userId)
@@ -235,11 +240,7 @@ router.put('/profile',
         data: result.user
       })
     } catch (error) {
-      console.error('Update profile error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.updateProfile')
     }
   }
 )
@@ -261,9 +262,12 @@ router.post('/change-password',
       const result = await authService.changePassword(userId, currentPassword, newPassword)
 
       if (result.success) {
+        // Sessions opened before the change end; this one continues with the new tokens
+        setRefreshCookie(res, result.refreshToken!, result.refreshExpiresAt!)
         res.json({
           success: true,
-          message: 'Password changed successfully'
+          message: 'Password changed successfully',
+          data: { token: result.token }
         })
       } else {
         res.status(400).json({
@@ -272,35 +276,26 @@ router.post('/change-password',
         })
       }
     } catch (error) {
-      console.error('Change password error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.internalServerError')
     }
   }
 )
 
 /**
  * POST /api/auth/logout
- * Logout user (client should discard tokens)
+ * Ends the session on the server: the refresh family of the cookie is revoked (its access tokens stop working
+ * too) and the cookie is cleared. It needs no access token, so a tab whose access token expired can still sign out.
  */
 router.post('/logout',
-  ensureAuthenticated,
-  async (req: AuthRequest, res: Response) => {
+  requireSameOriginRequest,
+  async (req: Request, res: Response) => {
     try {
-      // In a real application, you might want to blacklist the token
-      // For now, we'll just return success and let the client handle token removal
-      res.json({
-        success: true,
-        message: 'Logout successful'
-      })
+      await initializeServices()
+      await authService!.logout(readRefreshCookie(req))
+      clearRefreshCookie(res)
+      res.json({ success: true, message: 'Logout successful' })
     } catch (error) {
-      console.error('Logout error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.logout')
     }
   }
 )
@@ -321,56 +316,54 @@ router.get('/verify',
         }
       })
     } catch (error) {
-      console.error('Token verification error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Internal server error', 'auth.internalServerError')
+    }
+  }
+)
+
+/**
+ * POST /api/auth/address-challenge
+ * Issues a single-use message the user signs in the wallet to prove the address (5 minutes).
+ */
+router.post('/address-challenge',
+  challengeLimiter,
+  ensureAuthenticated,
+  async (req: AuthRequest, res: Response) => {
+    try {
+      const challenge = await walletAddresses!.issueChallenge(req.user!.id, req.body?.address)
+      res.status(201).json({ success: true, data: challenge })
+    } catch (error) {
+      if (error instanceof WalletAddressError) {
+        // guard-allow: error-leak WalletAddressError messages are written for the user (code + action, no internals)
+        res.status(WALLET_ADDRESS_STATUS[error.code]).json({ success: false, code: error.code, error: error.message, requestId: requestIdOf(res) })
+        return
+      }
+      sendServerError(res, error, 'Failed to issue the address challenge', 'auth.addressChallenge')
     }
   }
 )
 
 /**
  * PUT /api/auth/update-address
- * Update user wallet address
+ * Stores the wallet address only with a valid signature of an unused, unexpired challenge.
+ * Body: { address, nonce, signature }
  */
 router.put('/update-address',
   authLimiter,
   ensureAuthenticated,
-  sanitizeInput,
   async (req: AuthRequest, res: Response) => {
     try {
-      const { address } = req.body
-      const userId = req.user!.id
-
-      if (!address) {
-        res.status(400).json({
-          success: false,
-          error: 'Wallet address is required'
-        })
+      const { address, nonce, signature } = req.body ?? {}
+      const linked = await walletAddresses!.link(req.user!.id, { address, nonce, signature })
+      const result = await authService!.getUserProfile(req.user!.id)
+      res.json({ success: true, message: 'Wallet address linked', data: { user: result.user, address: linked } })
+    } catch (error) {
+      if (error instanceof WalletAddressError) {
+        // guard-allow: error-leak WalletAddressError messages are written for the user (code + action, no internals)
+        res.status(WALLET_ADDRESS_STATUS[error.code]).json({ success: false, code: error.code, error: error.message, requestId: requestIdOf(res) })
         return
       }
-
-      const result = await authService.updateUserAddress(userId, address)
-
-      if (result.success) {
-        res.json({
-          success: true,
-          message: 'Wallet address updated successfully',
-          user: result.user
-        })
-      } else {
-        res.status(400).json({
-          success: false,
-          error: result.error
-        })
-      }
-    } catch (error) {
-      console.error('Update address error:', error)
-      res.status(500).json({
-        success: false,
-        error: 'Internal server error'
-      })
+      sendServerError(res, error, 'Failed to link the wallet address', 'auth.updateAddress')
     }
   }
 )

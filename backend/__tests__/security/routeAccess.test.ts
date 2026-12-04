@@ -9,21 +9,19 @@ import jwt from 'jsonwebtoken'
 
 jest.mock('../../src/services/orm/prismaDatabase', () => ({ PrismaDatabase: class {} }))
 jest.mock('../../src/services/hedera', () => ({ HederaService: class {} }))
-jest.mock('../../src/services/oracle', () => ({ OracleService: class {} }))
 jest.mock('../../src/services/hcs', () => ({ hcsService: {} }))
-jest.mock('../../src/services/hfs', () => ({ hfsService: {} }))
 
 const JWT_SECRET = 'test-secret-that-is-long-enough-for-hs256-0123456789'
 process.env.JWT_SECRET = JWT_SECRET
 
 import agreementRoutes from '../../src/routes/agreements'
-import readingRoutes from '../../src/routes/readings'
+import agreementOperationRoutes from '../../src/routes/agreementOperations'
 import paymentRoutes from '../../src/routes/payments'
 import oracleRoutes from '../../src/routes/oracle'
-import hederaRoutes from '../../src/routes/hedera'
-import batchSchedulerRoutes from '../../src/routes/batchScheduler'
 import certificateRoutes from '../../src/routes/certificates'
 import measurementRoutes from '../../src/routes/measurements'
+import periodRoutes from '../../src/routes/periods'
+import decisionRoutes from '../../src/routes/decisions'
 
 type Role = 'PRODUCER' | 'INVESTOR' | 'MANAGER'
 
@@ -64,14 +62,14 @@ function signRefresh(userId: number): string {
 }
 
 const MOUNTS: Array<{ base: string; router: Router }> = [
+  { base: '/api/agreements', router: agreementOperationRoutes(fakeService, fakeDb) },
   { base: '/api/agreements', router: agreementRoutes(fakeService, fakeDb) },
-  { base: '/api/readings', router: readingRoutes(fakeDb) },
   { base: '/api/payments', router: paymentRoutes(fakeService, fakeDb) },
   { base: '/api/oracle', router: oracleRoutes(fakeDb, fakeService) },
-  { base: '/api/hedera', router: hederaRoutes(fakeService, fakeDb) },
-  { base: '/api/batch-scheduler', router: batchSchedulerRoutes(fakeService, fakeDb) },
   { base: '/api/certificates', router: certificateRoutes(fakeService, fakeDb) },
-  { base: '/api/measurements', router: measurementRoutes(fakeDb) }
+  { base: '/api/measurements', router: measurementRoutes(fakeDb) },
+  { base: '/api/periods', router: periodRoutes(fakeDb) },
+  { base: '/api/decisions', router: decisionRoutes(fakeDb) }
 ]
 
 const app = express()
@@ -101,24 +99,21 @@ const MUTATING_ROUTES = ALL_ROUTES.filter(r => r.method !== 'get')
 const MANAGER_ONLY = [
   'post /api/agreements/',
   'post /api/agreements/1/link-onchain',
-  'post /api/readings/submit',
-  'post /api/readings/simulate',
   'post /api/payments/trigger-check/1',
   'post /api/payments/process/1',
   'post /api/payments/reconcile',
-  'post /api/payments/approval-call/1',
+  'post /api/decisions/call/1/1',
+  'post /api/decisions/confirm',
   'post /api/certificates/payment/1/prepare',
   'post /api/certificates/1/confirm',
+  'post /api/certificates/1/deliver',
+  'post /api/agreements/1/periods/1/expire',
+  'post /api/agreements/1/admin-call',
+  'post /api/agreements/1/sync-funder',
   'post /api/measurements/',
+  'post /api/measurements/import-inea',
   'post /api/oracle/score-period',
-  'post /api/oracle/process',
-  'post /api/oracle/process-all',
-  'post /api/hedera/hcs/publish',
-  'post /api/hedera/hfs/report',
-  'post /api/hedera/hfs/append/1',
-  'post /api/batch-scheduler/start',
-  'post /api/batch-scheduler/stop',
-  'post /api/batch-scheduler/process/1'
+  'post /api/oracle/score-period/preview',
 ]
 
 // Investor wallet flows: the investor's own deposit, prepared and confirmed
@@ -127,6 +122,9 @@ const INVESTOR_ONLY = [
   'post /api/payments/deposits/confirm'
 ]
 
+// Producer wallet flow: the producer's own withdrawal of payouts the contract kept
+const PRODUCER_ONLY = ['post /api/payments/withdraw-call']
+
 // Routes that are intentionally disabled regardless of role
 const DISABLED = ['post /api/payments/contribute/1']
 
@@ -134,11 +132,12 @@ const key = (r: RouteDef) => `${r.method} ${r.path}`
 
 describe('route inventory', () => {
   it('discovers the routes of every router', () => {
-    expect(ALL_ROUTES.length).toBeGreaterThan(40)
+    // A floor that catches a broken discovery; the classification tests below check every route individually.
+    expect(ALL_ROUTES.length).toBeGreaterThan(30)
   })
 
   it('classifies every mutating route', () => {
-    const known = new Set([...MANAGER_ONLY, ...DISABLED, ...INVESTOR_ONLY])
+    const known = new Set([...MANAGER_ONLY, ...DISABLED, ...INVESTOR_ONLY, ...PRODUCER_ONLY])
     const unclassified = MUTATING_ROUTES.map(key).filter(k => !known.has(k))
     expect(unclassified).toEqual([])
   })
@@ -191,11 +190,39 @@ describe('operational routes require MANAGER', () => {
     }
   })
 
+  // P4: the refusal names no policy (required roles) and no role; the detail is logged under the request id
+  it.each(MANAGER_ONLY)('%s → 403 body carries only a stable code and the request id', async (k) => {
+    const r = byKey.get(k)!
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const res = await (request(app) as any)[r.method](r.path).set('Authorization', `Bearer ${signAccess(1)}`).send({})
+      expect(res.status).toBe(403)
+      if (res.body.code === 'FORBIDDEN_ROLE') {
+        expect(Object.keys(res.body).sort()).toEqual(['code', 'error', 'requestId', 'success'])
+        expect(JSON.stringify(res.body)).not.toMatch(/MANAGER|PRODUCER|INVESTOR|required|current/)
+        expect(warn.mock.calls.map(c => String(c[0])).some(l => l.includes(res.body.requestId) && l.includes('"required":["MANAGER"]'))).toBe(true)
+      } else {
+        // Routes that refuse through their own read rule still must not echo roles
+        expect(JSON.stringify(res.body)).not.toMatch(/"required"|"current"/)
+      }
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it.each(MANAGER_ONLY)('%s → passes the access check for MANAGER', async (k) => {
     const r = byKey.get(k)!
     const res = await (request(app) as any)[r.method](r.path)
       .set('Authorization', `Bearer ${signAccess(3)}`).send({})
     expect([401, 403]).not.toContain(res.status)
+  })
+
+  it.each(PRODUCER_ONLY)('%s is restricted to PRODUCER', async route => {
+    const [method, path] = route.split(' ')
+    for (const userId of [2, 3]) {
+      const res = await (request(app) as any)[method](path).set('Authorization', `Bearer ${signAccess(userId)}`).send({})
+      expect(res.status).toBe(403)
+    }
   })
 
   it.each(INVESTOR_ONLY)('%s is restricted to INVESTOR', async route => {

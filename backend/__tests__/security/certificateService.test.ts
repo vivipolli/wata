@@ -5,6 +5,7 @@
  * minted only when the ledger shows that schedule executed and the serial carries the same pointer.
  */
 import crypto from 'crypto'
+import { CidMismatchError } from '../../src/services/ipfsErrors'
 import {
   CertificateService,
   CertificateError,
@@ -44,7 +45,8 @@ beforeEach(() => {
     createCertificate: jest.fn(async () => 3),
     markCertificateScheduled: jest.fn(async () => true),
     markCertificateMinted: jest.fn(async () => true),
-    markCertificateFailed: jest.fn(async () => true)
+    markCertificateFailed: jest.fn(async () => true),
+    setCertificateScheduleExpiry: jest.fn(async () => true)
   }
   pinner = { pinJson: jest.fn(async (content: string, _name: string) => { pinned.push(content); return rawCid(Buffer.from(content)) }) }
   ledger = {
@@ -52,8 +54,11 @@ beforeEach(() => {
     findScheduledMint: jest.fn(async () => ({ status: 'pending', expiresAt: 1700005000 } as const)),
     getNftMetadata: jest.fn(async () => null)
   }
-  service = new CertificateService(db, ledger, pinner, CONFIG)
+  service = new CertificateService(db, ledger, pinner, CONFIG, () => NOW_MS)
 })
+
+const NOW_MS = 1_800_000_000_000
+const NOW_S = NOW_MS / 1000
 
 describe('prepare', () => {
   it('pins HIP-412 metadata and schedules a mint of its ipfs:// pointer', async () => {
@@ -73,11 +78,14 @@ describe('prepare', () => {
     expect(db.createCertificate).toHaveBeenCalledWith({
       paymentId: 7, metadataJson: json, metadataSha256: crypto.createHash('sha256').update(json).digest('hex')
     })
-    expect(ledger.scheduleMint).toHaveBeenCalledWith(TOKEN, `ipfs://${cid}`, 'WATA certificate 3')
+    expect(ledger.scheduleMint).toHaveBeenCalledWith(TOKEN, `ipfs://${cid}`, 'WATA certificate 3', NOW_S + 7 * 86400)
+    // The expiration is stored before the schedule is sent
+    expect(db.setCertificateScheduleExpiry).toHaveBeenCalledWith(3, new Date((NOW_S + 7 * 86400) * 1000))
+    expect(db.setCertificateScheduleExpiry.mock.invocationCallOrder[0]).toBeLessThan(ledger.scheduleMint.mock.invocationCallOrder[0])
     expect(db.markCertificateScheduled).toHaveBeenCalledWith(3, {
       cid, uri: `ipfs://${cid}`, tokenId: TOKEN, scheduleId: SCHEDULE, scheduledTransactionId: SCHEDULED_TX
     })
-    expect(result).toMatchObject({ certificateId: 3, scheduleId: SCHEDULE, metadataUri: `ipfs://${cid}` })
+    expect(result).toMatchObject({ certificateId: 3, scheduleId: SCHEDULE, metadataUri: `ipfs://${cid}`, expiresAt: NOW_S + 7 * 86400 })
   })
 
   it.each([
@@ -100,9 +108,41 @@ describe('prepare', () => {
   it('never schedules a second mint for a certificate already scheduled or minted', async () => {
     db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'minted' })
     await expect(service.prepare(7)).rejects.toMatchObject({ code: 'ALREADY_EXISTS' })
-    db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'scheduled' })
-    await expect(service.prepare(7)).rejects.toMatchObject({ code: 'ALREADY_EXISTS' })
+    db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'scheduled', schedule_id: SCHEDULE })
+    await expect(service.prepare(7)).rejects.toMatchObject({ code: 'ALREADY_EXISTS', data: { scheduleId: SCHEDULE, expiresAt: 1700005000 } })
+    ledger.findScheduledMint.mockResolvedValueOnce({ status: 'executed', result: 'SUCCESS', tokenId: TOKEN, serials: [1], transactionHash: null })
+    db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'scheduled', schedule_id: SCHEDULE })
+    await expect(service.prepare(7)).rejects.toMatchObject({ code: 'ALREADY_EXISTS', data: { executed: true } })
     expect(ledger.scheduleMint).not.toHaveBeenCalled()
+  })
+
+  it.each(['expired', 'deleted'] as const)('schedules again, with the same metadata, after the schedule was %s', async (status) => {
+    const stored = canonicalJson({ name: 'stored' })
+    ledger.findScheduledMint.mockResolvedValueOnce({ status })
+    db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'scheduled', schedule_id: SCHEDULE, metadata_json: stored, schedule_expires_at: new Date(1000) })
+
+    const result = await service.prepare(7)
+
+    expect(db.markCertificateFailed).toHaveBeenCalledWith(3, SCHEDULE)
+    expect(db.createCertificate).not.toHaveBeenCalled()
+    expect(pinned).toEqual([stored])
+    expect(ledger.scheduleMint).toHaveBeenCalledWith(TOKEN, expect.any(String), 'WATA certificate 3', NOW_S + 7 * 86400)
+    expect(result.expiresAt).toBe(NOW_S + 7 * 86400)
+  })
+
+  it('a retry after a crash reuses the stored expiration, so the ledger sees an identical schedule', async () => {
+    const stored = canonicalJson({ name: 'stored' })
+    const expiry = NOW_S + 3 * 86400
+    db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'prepared', metadata_json: stored, schedule_expires_at: new Date(expiry * 1000) })
+    await service.prepare(7)
+    expect(ledger.scheduleMint).toHaveBeenCalledWith(TOKEN, expect.any(String), 'WATA certificate 3', expiry)
+    expect(db.setCertificateScheduleExpiry).not.toHaveBeenCalled()
+  })
+
+  it('does not reuse a stored expiration that leaves less than a day to sign', async () => {
+    db.getCertificateByPayment.mockResolvedValueOnce({ id: 3, status: 'prepared', metadata_json: canonicalJson({}), schedule_expires_at: new Date((NOW_S + 3600) * 1000) })
+    await service.prepare(7)
+    expect(ledger.scheduleMint).toHaveBeenCalledWith(TOKEN, expect.any(String), 'WATA certificate 3', NOW_S + 7 * 86400)
   })
 
   it('resumes a prepared or failed certificate with its stored metadata', async () => {
@@ -118,6 +158,12 @@ describe('prepare', () => {
   it('refuses a pinning provider that returns something other than the CID of the content', async () => {
     pinner.pinJson.mockResolvedValueOnce('not-a-cid')
     await expect(service.prepare(7)).rejects.toMatchObject({ code: 'INVALID_CID' })
+    expect(ledger.scheduleMint).not.toHaveBeenCalled()
+  })
+
+  it('answers a CID mismatch from the provider with the correlation id and schedules nothing', async () => {
+    pinner.pinJson.mockRejectedValueOnce(new CidMismatchError('11111111-2222-3333-4444-555555555555', 'bafkother', {}))
+    await expect(service.prepare(7)).rejects.toMatchObject({ code: 'INVALID_CID', data: { correlationId: '11111111-2222-3333-4444-555555555555' } })
     expect(ledger.scheduleMint).not.toHaveBeenCalled()
   })
 

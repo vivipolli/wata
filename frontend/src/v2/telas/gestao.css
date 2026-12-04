@@ -1,0 +1,29 @@
+/* Manager screens: forms, paid-action confirmation, reports */
+.form-grade { display: grid; gap: 16px 20px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.form-grade .inteira { grid-column: 1 / -1; }
+@media (max-width: 760px) { .form-grade { grid-template-columns: minmax(0, 1fr); } }
+.form-acoes { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.form-secao { margin: 8px 0 0; font-size: 15px; font-weight: 600; grid-column: 1 / -1; }
+.custo { padding: 10px 14px; border-radius: 12px; border: 1px dashed var(--c-linha-forte); display: grid; gap: 4px; }
+.custo p { margin: 0; }
+.gestor-doc .par { display: contents; }
+.resumo-num { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; }
+.resumo-num > div { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: var(--c-superficie); border: 1px solid var(--c-linha); min-width: 0; }
+.resumo-num dt { font-size: 12px; font-weight: 600; color: var(--c-texto-2); }
+.resumo-num dd { margin: 0; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 960px) { .resumo-num { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.lista-simples { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.arquivo { display: grid; gap: 6px; }
+.arquivo label { font-weight: 600; font-size: 14px; }
+.arquivo input[type="file"] { font: inherit; color: var(--c-texto); max-width: 100%; }
+.arquivo input[type="file"]::file-selector-button { font: inherit; margin-right: 10px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--c-linha-forte); background: var(--c-superficie); color: var(--c-texto); cursor: pointer; }
+.arquivo input[type="file"]:focus-visible { outline: 2px solid var(--c-foco, var(--c-acento)); outline-offset: 2px; }
+.campo-data input[type="date"] { color-scheme: light dark; }
+.passos-nft { display: grid; gap: 14px; }
+.rotulo-acao { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+.mono-quebra { font-family: var(--wata-font-dados); overflow-wrap: anywhere; }
+.chamada-admin { padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--c-linha); }
+.chamada-admin h3:focus { outline: none; }
+.chamada-admin h3:focus-visible { outline: 2px solid var(--c-acento); outline-offset: 2px; }
+.contador-assinaturas { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.contador-assinaturas strong { font-size: 20px; font-variant-numeric: tabular-nums; }

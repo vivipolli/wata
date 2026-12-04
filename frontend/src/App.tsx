@@ -1,93 +1,42 @@
-import { useState, useEffect } from 'react'
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import Header from './components/Header'
-import Sidebar from './components/layout/Sidebar'
-import Dashboard from './components/Dashboard'
-import ContractRegistration from './components/ContractRegistration'
-import Monitoring from './components/Monitoring'
-import Notifications from './components/Notifications'
-import Audit from './components/Audit'
-import InvestorDashboard from './components/InvestorDashboard'
-import Payments from './components/Payments'
-import InvestorPayments from './components/InvestorPayments'
-import ProtectedRoute from './components/auth/ProtectedRoute'
-import { useHealth } from './hooks'
-import { useAuthGuard } from './hooks/useAuthGuard'
-import { AuthProvider, useAuth } from './contexts/AuthContext'
+import { lazy, Suspense, useEffect } from 'react'
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { AuthProvider } from './contexts/AuthContext'
 import { WalletProvider } from './contexts/WalletContext'
-import { NotificationProvider } from './contexts/NotificationContext'
 import { WagmiProviderWrapper } from './providers/WagmiProvider'
-import { USER_ROLES } from './utils/constants'
+import { papelDoCaminho } from './v2/demo/caminho'
+import { SITE, SO_DEMO } from './config/ambiente'
 
-const AppContent: React.FC = () => {
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(false)
-  const { isHealthy } = useHealth()
-  const { user, hasRole } = useAuth()
-  const location = useLocation()
+// The app is the v2 layer only; it loads on demand behind the session and wallet providers.
+// The component library is a design tool for the dev server: the production build replaces DEV with
+// false, drops this import and ships no gallery (scripts/check-bundle.mjs fails the build otherwise).
+const GaleriaV2 = import.meta.env.DEV ? lazy(() => import('./v2/GaleriaV2')) : null
+const AppV2 = lazy(() => import('./v2/AppV2'))
+// Demo page (/demo/produtor, /demo/financiador, /demo/comite): the same screens on illustrative data, with no
+// backend, wallet or network. It is chosen before the real providers mount, so their session check, wallet
+// connector and API calls never start on that page.
+const DemoApp = lazy(() => import('./v2/demo/DemoApp'))
 
-  const toggleSidebar = () => {
-    setSidebarOpen(!sidebarOpen)
-  }
-
-  // Get current tab from URL path
-  const getCurrentTabFromPath = (pathname: string): string => {
-    const path = pathname.replace('/', '')
-    if (path === '' || path === 'dashboard') {
-      return hasRole(USER_ROLES.INVESTOR) ? 'investidor_dashboard' : 'producer_dashboard'
-    }
-    return path
-  }
-
-  const currentTab = getCurrentTabFromPath(location.pathname)
-
-  return (
-    <ProtectedRoute>
-      <div className="min-h-screen bg-gray-50">
-        {/* Sidebar */}
-        <Sidebar
-          currentTab={currentTab}
-          isHealthy={isHealthy}
-          isOpen={sidebarOpen}
-          onToggle={toggleSidebar}
-        />
-        
-        {/* Main content */}
-        <div className="lg:ml-64">
-        <Header
-          isHealthy={isHealthy}
-          onToggleSidebar={toggleSidebar}
-        />
-          <main className="pt-16 p-6">
-            <Routes>
-              <Route path="/" element={<Navigate to="/dashboard" replace />} />
-              <Route path="/dashboard" element={
-                hasRole(USER_ROLES.INVESTOR) ? <InvestorDashboard /> : <Dashboard />
-              } />
-              <Route path="/contracts" element={<ContractRegistration />} />
-              <Route path="/monitoring" element={<Monitoring />} />
-              <Route path="/audit" element={<Audit />} />
-              <Route path="/notifications" element={<Notifications />} />
-              <Route path="/payments" element={
-                hasRole(USER_ROLES.INVESTOR) ? <InvestorPayments /> : <Payments />
-              } />
-              <Route path="*" element={<Navigate to="/dashboard" replace />} />
-            </Routes>
-          </main>
-        </div>
-      </div>
-    </ProtectedRoute>
-  )
+function VoltarAoSite(): null {
+  useEffect(() => { window.location.replace(SITE) }, [])
+  return null
 }
 
 function App(): React.JSX.Element {
+  const papelDemo = papelDoCaminho(window.location.pathname)
+  if (papelDemo) return <Suspense fallback={null}><DemoApp papel={papelDemo} /></Suspense>
+  // Demo-only build (GitHub Pages): there is no sign-in and no backend. Any other address goes back to the site.
+  if (SO_DEMO) return <VoltarAoSite />
   return (
     <Router>
       <WagmiProviderWrapper>
         <AuthProvider>
           <WalletProvider>
-            <NotificationProvider>
-              <AppContent />
-            </NotificationProvider>
+            <Routes>
+              {GaleriaV2 && <Route path="/v2/galeria" element={<Suspense fallback={null}><GaleriaV2 /></Suspense>} />}
+              <Route path="/v2/*" element={<Suspense fallback={null}><AppV2 /></Suspense>} />
+              {/* Every other address lands on the v2 app; its gate sends signed-out users to /v2/entrar. */}
+              <Route path="*" element={<Navigate to="/v2" replace />} />
+            </Routes>
           </WalletProvider>
         </AuthProvider>
       </WagmiProviderWrapper>

@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 interface IEscrowLike {
     function withdrawPending() external;
+    function withdrawPendingTo(address to) external;
 }
 
 /// @dev Test-only producer. It can refuse funds, try to re-enter the escrow while being paid,
@@ -35,6 +36,10 @@ contract MockProducer {
 
     function pullPending(address escrow) external {
         IEscrowLike(escrow).withdrawPending();
+    }
+
+    function pullPendingTo(address escrow, address to) external {
+        IEscrowLike(escrow).withdrawPendingTo(to);
     }
 
     receive() external payable {

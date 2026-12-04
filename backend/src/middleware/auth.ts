@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express'
 import jwt from 'jsonwebtoken'
 import { PrismaDatabase } from '../services/orm/prismaDatabase'
+import { requestIdOf, sendServerError } from '../utils/serverError'
 
 interface AuthRequest extends Request {
   user?: {
@@ -8,7 +9,9 @@ interface AuthRequest extends Request {
     email: string
     name: string
     role: string
+    // Present only when proven by a wallet signature (address_verified_at set)
     address?: string
+    addressVerified: boolean
   }
 }
 
@@ -17,6 +20,9 @@ interface JwtPayload {
   email: string
   role?: string
   type?: 'refresh'
+  // Refresh session family (access and refresh tokens) and refresh token id (refresh tokens)
+  fam?: string
+  jti?: string
   iat: number
   exp: number
 }
@@ -25,6 +31,20 @@ const JWT_ISSUER = 'wata-chain'
 const JWT_AUDIENCE = 'wata-users'
 const JWT_ALGORITHM: jwt.Algorithm = 'HS256'
 const MIN_JWT_SECRET_LENGTH = 32
+
+/**
+ * True when the token was issued before the user's last password change, so it no longer opens a session.
+ * iat has one-second precision: a token issued in the same second as the change is still accepted, which is
+ * what lets the change-password answer carry fresh tokens.
+ */
+export function issuedBeforePasswordChange(issuedAtSeconds: number | undefined, passwordChangedAt: Date | string | null | undefined): boolean {
+  if (passwordChangedAt == null) return false
+  const changedSeconds = Math.floor(new Date(passwordChangedAt).getTime() / 1000)
+  if (!Number.isFinite(changedSeconds)) throw new Error('password_changed_at is not a valid date')
+  // A token without iat cannot be placed in time: it predates nothing and is refused
+  if (typeof issuedAtSeconds !== 'number') return true
+  return issuedAtSeconds < changedSeconds
+}
 
 /**
  * Reads JWT_SECRET from the environment and refuses to start without a strong value.
@@ -94,13 +114,29 @@ export class AuthMiddleware {
         return
       }
 
+      // A password change ends every session opened before it
+      if (issuedBeforePasswordChange(decoded.iat, user.password_changed_at)) {
+        res.status(401).json({
+          success: false,
+          error: 'Session ended by a password change'
+        })
+        return
+      }
+
+      // A session ended on the server (sign-out, reuse of a refresh token, password change) ends its access
+      // tokens too. Tokens without a family (operator scripts) are not tied to a refresh session.
+      if (decoded.fam !== undefined && await this.database.isRefreshFamilyRevoked(decoded.fam)) {
+        res.status(401).json({
+          success: false,
+          error: 'Session ended'
+        })
+        return
+      }
+
       // SECURITY CHECK: Verify email matches between token and database
       if (user.email !== decoded.email) {
-        console.error('🚨 SECURITY ALERT: Email mismatch!', {
-          tokenEmail: decoded.email,
-          dbEmail: user.email,
-          userId: decoded.userId
-        })
+        // No e-mail addresses in logs: the user id is enough to investigate.
+        console.error(JSON.stringify({ level: 'warn', event: 'token_email_mismatch', userId: decoded.userId, requestId: res.locals.requestId }))
         res.status(401).json({
           success: false,
           error: 'Token email does not match database user'
@@ -114,27 +150,26 @@ export class AuthMiddleware {
         email: user.email,
         name: user.name,
         role: user.role,
-        address: user.address
+        address: user.address && user.address_verified_at ? user.address : undefined,
+        addressVerified: Boolean(user.address && user.address_verified_at)
       }
 
       next()
     } catch (error) {
-      if (error instanceof jwt.JsonWebTokenError) {
-        res.status(401).json({
-          success: false,
-          error: 'Invalid token'
-        })
-      } else if (error instanceof jwt.TokenExpiredError) {
+      // TokenExpiredError extends JsonWebTokenError, so it is tested first or it is never told apart
+      if (error instanceof jwt.TokenExpiredError) {
         res.status(401).json({
           success: false,
           error: 'Token expired'
         })
-      } else {
-        console.error('Auth middleware error:', error)
-        res.status(500).json({
+      } else if (error instanceof jwt.JsonWebTokenError) {
+        res.status(401).json({
           success: false,
-          error: 'Authentication failed'
+          error: 'Invalid token'
         })
+      } else {
+        // The full error goes to the server log under the request id; the client gets that id only
+        sendServerError(res, error, 'Authentication failed', 'auth.middleware')
       }
     }
   }
@@ -156,12 +191,14 @@ export class AuthMiddleware {
       const roles = Array.isArray(requiredRoles) ? requiredRoles : [requiredRoles]
 
       if (!roles.includes(userRole)) {
-        res.status(403).json({
-          success: false,
-          error: 'Insufficient permissions',
-          required: roles,
-          current: userRole
-        })
+        // The authorization policy (which roles a route needs) is not echoed to the caller (OWASP: no
+        // policy detail in error answers); it goes to the server log under the request id the client gets.
+        const requestId = requestIdOf(res)
+        console.warn(JSON.stringify({
+          level: 'warn', requestId, context: 'auth.forbiddenRole', time: new Date().toISOString(),
+          route: `${req.method} ${req.baseUrl}${req.path}`, userId: req.user.id, required: roles, current: userRole
+        }))
+        res.status(403).json({ success: false, error: 'Insufficient permissions', code: 'FORBIDDEN_ROLE', requestId })
         return
       }
 
@@ -256,11 +293,12 @@ export class AuthMiddleware {
   /**
    * Generate JWT token for user
    */
-  generateToken(user: { id: number; email: string; role: string }): string {
+  generateToken(user: { id: number; email: string; role: string }, familyId?: string): string {
     const payload = {
       userId: user.id,
       email: user.email,
-      role: user.role
+      role: user.role,
+      ...(familyId ? { fam: familyId } : {})
     }
 
     return jwt.sign(payload, this.jwtSecret, {
@@ -274,11 +312,13 @@ export class AuthMiddleware {
   /**
    * Generate refresh token (longer expiration)
    */
-  generateRefreshToken(user: { id: number; email: string }): string {
+  generateRefreshToken(user: { id: number; email: string }, session: { jti: string; familyId: string }): string {
     const payload = {
       userId: user.id,
       email: user.email,
-      type: 'refresh'
+      type: 'refresh',
+      jti: session.jti,
+      fam: session.familyId
     }
 
     return jwt.sign(payload, this.jwtSecret, {
@@ -305,7 +345,9 @@ export class AuthMiddleware {
       }
       return decoded
     } catch (error) {
-      return null
+      // An invalid, expired or not-yet-valid token is an expected answer: no session. Anything else is a fault.
+      if (error instanceof jwt.JsonWebTokenError) return null
+      throw error
     }
   }
 }

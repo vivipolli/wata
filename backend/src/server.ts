@@ -3,25 +3,27 @@ import cors from 'cors'
 import dotenv from 'dotenv'
 import { PrismaDatabase } from './services/orm/prismaDatabase.js'
 import { HederaService } from './services/hedera.js'
-import { OracleService } from './services/oracle.js'
-import { BatchSchedulerService } from './services/batchScheduler.js'
 import agreementRoutes from './routes/agreements.js'
-import readingRoutes from './routes/readings.js'
+import agreementOperationRoutes from './routes/agreementOperations.js'
 import paymentRoutes from './routes/payments.js'
 import oracleRoutes from './routes/oracle.js'
-import hederaRoutes from './routes/hedera.js'
-import batchSchedulerRoutes from './routes/batchScheduler.js'
 import authRoutes from './routes/auth.js'
 import certificateRoutes from './routes/certificates.js'
 import measurementRoutes from './routes/measurements.js'
+import periodRoutes from './routes/periods.js'
+import decisionRoutes from './routes/decisions.js'
 import { 
   securityMiddleware, 
+  bodyParsers,
   requestLogger, 
   errorHandler, 
   notFoundHandler 
 } from './middleware/security.js'
-import type { HealthStatus } from './types/index.js'
+import { logError, requestIdMiddleware } from './utils/serverError.js'
+import { resolveListenHost, resolvePort, resolveTrustProxyHops } from './utils/listen.js'
 import { resolveHederaNetwork } from './utils/hederaNetwork.js'
+import { createHealthCheck, pingMirrorNode } from './utils/health.js'
+import { resolveMirrorUrl } from './services/mirrorReader.js'
 
 dotenv.config()
 
@@ -31,15 +33,16 @@ if (process.env.DB_PATH && !process.env.DATABASE_URL) {
 }
 
 const app = express()
-const PORT = process.env.PORT || 3001
+// Validated at startup: loopback unless HOST says otherwise (see utils/listen.ts)
+const HOST = resolveListenHost()
+const PORT = resolvePort()
 
 // Trust only the configured number of reverse-proxy hops (Railway: 1).
 // `true` would trust any client-supplied X-Forwarded-For and let callers bypass rate limits.
-const trustProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS ?? '0', 10)
-if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0) {
-  throw new Error('TRUST_PROXY_HOPS must be a non-negative integer')
-}
-app.set('trust proxy', trustProxyHops)
+app.set('trust proxy', resolveTrustProxyHops())
+
+// Correlation id first, so every log line and error answer can carry it
+app.use(requestIdMiddleware)
 
 // Security middleware
 app.use(securityMiddleware)
@@ -47,40 +50,35 @@ app.use(securityMiddleware)
 // Request logging
 app.use(requestLogger)
 
-// Body parsing
-app.use(express.json({ limit: '10mb' }))
-app.use(express.urlencoded({ extended: true, limit: '10mb' }))
+// Body parsing (limit and its reason in middleware/security.ts)
+app.use(bodyParsers)
 
 // Initialize services
 const db = new PrismaDatabase()
 const hederaService = new HederaService()
-const oracleService = new OracleService(db, hederaService)
-const batchSchedulerService = new BatchSchedulerService(db, oracleService)
 
 // Routes
 app.use('/api/auth', authRoutes)
+// Period expiry and admin calls of linked agreements; mounted first, the paths do not overlap agreementRoutes
+app.use('/api/agreements', agreementOperationRoutes(hederaService, db))
 app.use('/api/agreements', agreementRoutes(hederaService, db))
-app.use('/api/readings', readingRoutes(db))
 app.use('/api/payments', paymentRoutes(hederaService, db))
 app.use('/api/oracle', oracleRoutes(db, hederaService))
-app.use('/api/hedera', hederaRoutes(hederaService, db))
-app.use('/api/batch-scheduler', batchSchedulerRoutes(batchSchedulerService, db))
 app.use('/api/certificates', certificateRoutes(hederaService, db))
 app.use('/api/measurements', measurementRoutes(db))
+app.use('/api/periods', periodRoutes(db))
+app.use('/api/decisions', decisionRoutes(db))
 
 // Health check
-app.get('/api/health', (req: Request, res: Response) => {
-  const healthStatus: HealthStatus = {
-    status: 'healthy',
-    timestamp: new Date().toISOString(),
-    services: {
-      database: true,
-      hedera: true
-    },
-    version: '1.0.0'
-  }
-  
-  res.json(healthStatus)
+const healthCheck = createHealthCheck({
+  pingDatabase: () => db.ping(),
+  pingMirror: () => pingMirrorNode(resolveMirrorUrl()),
+  now: () => Date.now()
+})
+
+app.get('/api/health', async (req: Request, res: Response) => {
+  const report = await healthCheck()
+  res.status(report.status === 'unhealthy' ? 503 : 200).json(report)
 })
 
 // Start server
@@ -88,17 +86,15 @@ async function startServer(): Promise<void> {
   try {
     await db.initialize()
     await hederaService.initialize()
-    await batchSchedulerService.start() // Start batch scheduler
     
-    app.listen(PORT, () => {
-        console.log(`🚀 W.A.T.A. Backend running on port ${PORT}`)
+    app.listen(PORT, HOST, () => {
+        console.log(`🚀 W.A.T.A. Backend running on ${HOST}:${PORT}`)
         console.log(`🌐 Hedera Network: ${resolveHederaNetwork()}`)
         console.log(`📊 Database initialized`)
-        console.log(`⏰ Batch scheduler started (6-hour intervals)`)
         console.log(`🔐 Authentication system enabled`)
       })
     } catch (error) {
-      console.error('Failed to start server:', error)
+      logError('server.start', error)
       process.exit(1)
     }
   }

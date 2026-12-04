@@ -1,0 +1,12 @@
+/* Demo page: the fixed notice that the data is illustrative. Solid surface (not glass) so its text keeps the
+ * body contrast in both themes; it never covers the footer, which gets room for it. */
+.selo-demo { position: fixed; z-index: 40; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
+  max-width: min(760px, calc(100vw - 24px)); padding: 9px 16px; border-radius: 999px; font-size: 13px; line-height: 1.35;
+  color: var(--c-texto); background: var(--c-superficie); border: 1px solid var(--c-estado-pendente); box-shadow: var(--e-2); pointer-events: none; }
+.selo-demo svg { flex: none; color: var(--c-estado-pendente); }
+.wata-demo .rodape { padding-bottom: 76px; }
+@media (max-width: 720px) {
+  .selo-demo { bottom: 10px; border-radius: 14px; font-size: 12px; }
+  .selo-demo .selo-demo-det { display: none; }
+  .wata-demo .rodape { padding-bottom: 64px; }
+}

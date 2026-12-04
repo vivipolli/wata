@@ -1,4 +1,4 @@
-// Public address (already present in contracts/deployment.json) of the compromised deployer account.
+// Public address of the retired (compromised) deployer account; it must never deploy or sign again.
 // Nothing here is a secret: the guard only compares addresses.
 const COMPROMISED_DEPLOYER = "0x386960838e34953603e77a143fD87af5E5A3351b";
 

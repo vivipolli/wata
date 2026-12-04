@@ -141,4 +141,43 @@ describe("OracleManager", function () {
       expect(oracles).to.not.include(oracle2.address);
     });
   });
+  describe("Ownership (two steps)", function () {
+    it("names the next owner, who must accept; nothing changes before that", async function () {
+      await expect(oracleManager.proposeOwner(oracle1.address))
+        .to.emit(oracleManager, "OwnershipProposed").withArgs(owner.address, oracle1.address);
+      expect(await oracleManager.owner()).to.equal(owner.address);
+      expect(await oracleManager.pendingOwner()).to.equal(oracle1.address);
+      await expect(oracleManager.connect(oracle1).authorizeOracle(oracle2.address)).to.be.revertedWith("Only owner can call this function");
+      await expect(oracleManager.connect(oracle1).acceptOwnership())
+        .to.emit(oracleManager, "OwnershipTransferred").withArgs(owner.address, oracle1.address);
+      expect(await oracleManager.owner()).to.equal(oracle1.address);
+      expect(await oracleManager.pendingOwner()).to.equal(ethers.ZeroAddress);
+    });
+
+    it("the old owner loses every right once the new owner accepted", async function () {
+      await oracleManager.proposeOwner(oracle1.address);
+      await oracleManager.connect(oracle1).acceptOwnership();
+      await expect(oracleManager.authorizeOracle(oracle2.address)).to.be.revertedWith("Only owner can call this function");
+      await expect(oracleManager.proposeOwner(owner.address)).to.be.revertedWith("Only owner can call this function");
+      await oracleManager.connect(oracle1).authorizeOracle(oracle2.address);
+      expect(await oracleManager.isAuthorizedOracle(oracle2.address)).to.equal(true);
+    });
+
+    it("only the owner proposes, only the proposed account accepts, and never the zero address", async function () {
+      await expect(oracleManager.connect(unauthorized).proposeOwner(unauthorized.address)).to.be.revertedWith("Only owner can call this function");
+      await expect(oracleManager.proposeOwner(ethers.ZeroAddress)).to.be.revertedWith("Invalid owner address");
+      await expect(oracleManager.connect(unauthorized).acceptOwnership()).to.be.revertedWith("Only pending owner can accept");
+      await expect(oracleManager.connect(owner).acceptOwnership()).to.be.revertedWith("Only pending owner can accept");
+      await oracleManager.proposeOwner(oracle1.address);
+      await expect(oracleManager.connect(unauthorized).acceptOwnership()).to.be.revertedWith("Only pending owner can accept");
+    });
+
+    it("a new proposal replaces the previous one, so a wrong address can be corrected before it accepts", async function () {
+      await oracleManager.proposeOwner(unauthorized.address);
+      await oracleManager.proposeOwner(oracle1.address);
+      await expect(oracleManager.connect(unauthorized).acceptOwnership()).to.be.revertedWith("Only pending owner can accept");
+      await oracleManager.connect(oracle1).acceptOwnership();
+      expect(await oracleManager.owner()).to.equal(oracle1.address);
+    });
+  });
 });

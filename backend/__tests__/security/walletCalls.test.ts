@@ -18,9 +18,9 @@ import { EscrowError } from '../../src/services/escrow'
 
 const INVESTOR_ADDRESS = '0x' + '22'.repeat(20)
 const USERS: Record<number, any> = {
-  2: { id: 2, email: 'investor@test.local', name: 'Investor', role: 'INVESTOR', is_active: true, address: INVESTOR_ADDRESS },
+  2: { id: 2, email: 'investor@test.local', name: 'Investor', role: 'INVESTOR', is_active: true, address: INVESTOR_ADDRESS, address_verified_at: new Date(0) },
   3: { id: 3, email: 'manager@test.local', name: 'Manager', role: 'MANAGER', is_active: true },
-  5: { id: 5, email: 'nokey@test.local', name: 'No address', role: 'INVESTOR', is_active: true, address: '0.0.5555' }
+  5: { id: 5, email: 'nokey@test.local', name: 'No address', role: 'INVESTOR', is_active: true, address: '0.0.5555', address_verified_at: new Date(0) }
 }
 const sign = (id: number) => jwt.sign({ userId: id, email: USERS[id].email, role: USERS[id].role }, JWT_SECRET, {
   algorithm: 'HS256', expiresIn: '1h', issuer: 'wata-chain', audience: 'wata-users'
@@ -47,7 +47,7 @@ beforeEach(() => {
     contractAddress: ESCROW,
     encodeCall: jest.fn((name: string, a: number, p?: number) => `0xcall-${name}-${a}${p === undefined ? '' : '-' + p}`),
     getPeriod: jest.fn(async () => ({ state: 'PendingApproval', auditHash: 'ab'.repeat(32), score: 80, scoreVersion: 1, approvalDeadline: NOW + 3600 })),
-    getAgreement: jest.fn(async () => ({ funder: '0x0000000000000000000000000000000000000000', active: true })),
+    getAgreement: jest.fn(async () => ({ funder: INVESTOR_ADDRESS, active: true })),
     findDeposit: jest.fn(async () => ({ status: 'deposited', funder: INVESTOR_ADDRESS, amount: '1000000000', transactionId: TX_ID, transactionHash: TX_HASH }))
   }
   app = express()
@@ -59,42 +59,6 @@ afterEach(() => jest.restoreAllMocks())
 
 const post = (path: string, user: number, body: object) =>
   request(app).post(path).set('Authorization', `Bearer ${sign(user)}`).send(body)
-
-describe('POST /api/payments/approval-call/:agreementId', () => {
-  it('prepares the approve call for the financial manager wallet when the period awaits approval', async () => {
-    const res = await post('/api/payments/approval-call/1', 3, { decision: 'approve' })
-
-    expect(res.status).toBe(200)
-    expect(escrow.getPeriod).toHaveBeenCalledWith(0, 9)
-    expect(res.body.data).toEqual({
-      contract: ESCROW, function: 'approve', args: { agreementId: 0, periodId: 9 },
-      callData: '0xcall-approve-0-9', signer: 'financialManager', approvalDeadline: NOW + 3600
-    })
-  })
-
-  it('prepares reject as well', async () => {
-    const res = await post('/api/payments/approval-call/1', 3, { decision: 'reject' })
-    expect(res.body.data).toMatchObject({ function: 'reject', callData: '0xcall-reject-0-9' })
-  })
-
-  it.each(['approve', 'reject'])('refuses to prepare %s for a period that is not awaiting approval', async decision => {
-    // Deadline still open: only the state check can refuse it
-    escrow.getPeriod.mockResolvedValueOnce({ state: 'Approved', approvalDeadline: NOW + 3600 })
-    expect((await post('/api/payments/approval-call/1', 3, { decision })).status).toBe(409)
-    expect(escrow.encodeCall).not.toHaveBeenCalled()
-  })
-
-  it('refuses to prepare an approve after the deadline (the contract would revert)', async () => {
-    escrow.getPeriod.mockResolvedValueOnce({ state: 'PendingApproval', approvalDeadline: NOW - 1 })
-    expect((await post('/api/payments/approval-call/1', 3, { decision: 'approve' })).status).toBe(409)
-  })
-
-  it('rejects an unknown decision and non-managers', async () => {
-    expect((await post('/api/payments/approval-call/1', 3, { decision: 'release' })).status).toBe(400)
-    expect((await post('/api/payments/approval-call/1', 2, { decision: 'approve' })).status).toBe(403)
-    expect(escrow.encodeCall).not.toHaveBeenCalled()
-  })
-})
 
 describe('POST /api/payments/deposit-call/:agreementId', () => {
   it('prepares the deposit call with the exact payable amount', async () => {
@@ -108,9 +72,14 @@ describe('POST /api/payments/deposit-call/:agreementId', () => {
     })
   })
 
-  it('refuses when another account is already the funder (the contract would revert)', async () => {
+  it('refuses an investor who is not the funder set on-chain (the contract would revert)', async () => {
     escrow.getAgreement.mockResolvedValueOnce({ funder: '0x' + '99'.repeat(20), active: true })
-    expect((await post('/api/payments/deposit-call/1', 2, { amountTinybar: '1' })).status).toBe(409)
+    expect((await post('/api/payments/deposit-call/1', 2, { amountTinybar: '1' })).status).toBe(403)
+  })
+
+  it('never offers a deposit to anyone when the on-chain funder is unset', async () => {
+    escrow.getAgreement.mockResolvedValueOnce({ funder: '0x0000000000000000000000000000000000000000', active: true })
+    expect((await post('/api/payments/deposit-call/1', 2, { amountTinybar: '1' })).status).toBe(403)
   })
 
   it('allows further deposits by the same funder', async () => {
@@ -127,7 +96,7 @@ describe('POST /api/payments/deposit-call/:agreementId', () => {
   })
 
   it('refuses inactive or unlinked agreements and investors without an EVM address', async () => {
-    escrow.getAgreement.mockResolvedValueOnce({ funder: '0x0000000000000000000000000000000000000000', active: false })
+    escrow.getAgreement.mockResolvedValueOnce({ funder: INVESTOR_ADDRESS, active: false })
     expect((await post('/api/payments/deposit-call/1', 2, { amountTinybar: '1' })).status).toBe(409)
     db.getAgreement.mockResolvedValueOnce({ id: 1, blockchain_id: null })
     expect((await post('/api/payments/deposit-call/1', 2, { amountTinybar: '1' })).status).toBe(409)
@@ -136,6 +105,22 @@ describe('POST /api/payments/deposit-call/:agreementId', () => {
 
   it('is restricted to INVESTOR', async () => {
     expect((await post('/api/payments/deposit-call/1', 3, { amountTinybar: '1' })).status).toBe(403)
+  })
+})
+
+describe('POST /api/payments/deposit-call/:agreementId reasons', () => {
+  it('names the reason of each refusal', async () => {
+    const reason = async (user: number, body: object) => (await post('/api/payments/deposit-call/1', user, body)).body.data?.reason
+    expect(await reason(2, { amountTinybar: '0' })).toBe('invalid_amount')
+    expect(await reason(5, { amountTinybar: '1' })).toBe('no_wallet')
+    db.getAgreement.mockResolvedValueOnce(null)
+    expect(await reason(2, { amountTinybar: '1' })).toBe('not_found')
+    db.getAgreement.mockResolvedValueOnce({ id: 1, blockchain_id: null, is_active: true })
+    expect(await reason(2, { amountTinybar: '1' })).toBe('not_linked')
+    escrow.getAgreement.mockResolvedValueOnce({ funder: INVESTOR_ADDRESS, active: false })
+    expect(await reason(2, { amountTinybar: '1' })).toBe('inactive')
+    escrow.getAgreement.mockResolvedValueOnce({ funder: '0x' + '99'.repeat(20), active: true })
+    expect(await reason(2, { amountTinybar: '1' })).toBe('not_funder')
   })
 })
 
@@ -152,6 +137,16 @@ describe('POST /api/payments/deposits/confirm', () => {
       transactionId: TX_ID, transactionHash: TX_HASH, status: 'confirmed'
     })
     expect(res.body.data).toMatchObject({ investmentId: 31, amount: '1000000000', transactionHash: TX_HASH })
+  })
+
+  it('accepts the 0x hash a browser wallet gets from the relay, and still refuses anything else', async () => {
+    const hash = '0x' + 'ab'.repeat(32)
+    escrow.findDeposit.mockResolvedValueOnce({ status: 'deposited', funder: INVESTOR_ADDRESS, amount: '1000000000', transactionId: hash, transactionHash: hash })
+    expect((await confirm(2, { agreementId: 1, transactionId: hash })).status).toBe(201)
+    expect(escrow.findDeposit).toHaveBeenCalledWith(hash, 0)
+    for (const bad of ['0x' + 'ab'.repeat(31), 'ab'.repeat(32), '0x' + 'zz'.repeat(32), '0.0.1@abc']) {
+      expect((await confirm(2, { agreementId: 1, transactionId: bad })).status).toBe(400)
+    }
   })
 
   it('refuses a deposit made by another address', async () => {
@@ -177,6 +172,65 @@ describe('POST /api/payments/deposits/confirm', () => {
 
   it('rejects a malformed transaction id before reading the ledger', async () => {
     expect((await confirm(2, { agreementId: 1, transactionId: 'abc' })).status).toBe(400)
+    // 31 bytes and a non-hex 32-byte value are not Ethereum transaction hashes
+    expect((await confirm(2, { agreementId: 1, transactionId: '0x' + 'ab'.repeat(31) })).status).toBe(400)
+    expect((await confirm(2, { agreementId: 1, transactionId: '0x' + 'zz'.repeat(32) })).status).toBe(400)
     expect(escrow.findDeposit).not.toHaveBeenCalled()
+  })
+
+  it('accepts the Ethereum transaction hash a wallet reports and records the resolved Hedera id', async () => {
+    const evmHash = '0x' + 'ab'.repeat(32)
+    const res = await confirm(2, { agreementId: 1, transactionId: evmHash })
+
+    expect(res.status).toBe(201)
+    expect(escrow.findDeposit).toHaveBeenCalledWith(evmHash, 0)
+    expect(db.createInvestment).toHaveBeenCalledWith(expect.objectContaining({ transactionId: TX_ID }))
+  })
+
+  it('never sends the escrow error text of a refused deposit, only a fixed message and the reason', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {})
+    escrow.findDeposit.mockRejectedValueOnce(new EscrowError('MISSING_EVENT', `Transaction ${TX_ID} has no Deposited event for agreement 0 from the escrow contract`))
+    const res = await confirm()
+    expect(res.status).toBe(409)
+    expect(res.body.error).toBe('The transaction has no deposit event for this agreement')
+    expect(JSON.stringify(res.body)).not.toContain(TX_ID)
+  })
+
+  it('names the reason of each refusal so the wallet screen can tell them apart', async () => {
+    escrow.findDeposit.mockResolvedValueOnce({ status: 'not_found' })
+    expect((await confirm()).body.data).toEqual({ reason: 'not_found' })
+    escrow.findDeposit.mockResolvedValueOnce({ status: 'failed', ledgerStatus: 'CONTRACT_REVERT_EXECUTED' })
+    expect((await confirm()).body.data).toEqual({ reason: 'ledger_failed', ledgerStatus: 'CONTRACT_REVERT_EXECUTED' })
+    escrow.findDeposit.mockRejectedValueOnce(new EscrowError('MISSING_EVENT', 'no Deposited event'))
+    expect((await confirm()).body.data).toEqual({ reason: 'not_a_deposit' })
+    escrow.findDeposit.mockResolvedValueOnce({ status: 'deposited', funder: '0x' + '99'.repeat(20), amount: '1', transactionId: TX_ID, transactionHash: TX_HASH })
+    expect((await confirm()).body.data).toEqual({ reason: 'other_funder' })
+    db.createInvestment.mockRejectedValueOnce(Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }))
+    expect((await confirm()).body.data).toEqual({ reason: 'already_recorded', transactionId: TX_ID })
+  })
+
+  it('answers 502, not a refusal, when the ledger cannot be read', async () => {
+    escrow.findDeposit.mockRejectedValueOnce(new Error('Mirror Node returned 503 for Ethereum transaction 0xab'))
+    const res = await confirm()
+
+    expect(res.status).toBe(502)
+    expect(res.body.data).toEqual({ reason: 'ledger_unavailable' })
+    expect(JSON.stringify(res.body)).not.toContain('503')
+    expect(db.createInvestment).not.toHaveBeenCalled()
+  })
+
+  it('refuses as not_a_deposit a hash that resolves to a record that is not an Ethereum transaction', async () => {
+    escrow.findDeposit.mockRejectedValueOnce(new EscrowError('NOT_ETHEREUM_TX', 'The record is CONTRACTCALL'))
+    const res = await confirm()
+    expect(res.status).toBe(409)
+    expect(res.body.data).toEqual({ reason: 'not_a_deposit' })
+  })
+
+  it('keeps an incomplete record (no transaction hash) as unknown, never as not_a_deposit', async () => {
+    escrow.findDeposit.mockRejectedValueOnce(new EscrowError('MISSING_HASH', 'The transaction record did not include a transaction hash'))
+    const res = await confirm()
+    expect(res.status).toBe(502)
+    expect(res.body.data).toEqual({ reason: 'ledger_unavailable' })
+    expect(db.createInvestment).not.toHaveBeenCalled()
   })
 })

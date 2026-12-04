@@ -8,29 +8,26 @@ import { HederaService } from '../src/services/hedera'
 // Helper function to clean database
 const prismaCleanup = async () => {
   const prisma = getPrismaClient()
-  try {
-    await prisma.$transaction([
-      prisma.audit_records.deleteMany({}),
-      prisma.investments.deleteMany({}),
-      prisma.oracle_logs.deleteMany({}),
-      prisma.batches.deleteMany({}),
-      prisma.payments.deleteMany({}),
-      prisma.readings.deleteMany({}),
-      prisma.agreements.deleteMany({}),
-      prisma.users.deleteMany({})
-    ])
-  } catch (error) {
-    // Ignore errors if tables don't exist yet
-  }
+  // The schema exists (globalSetup pushes it): a failed cleanup fails the test instead of leaving rows behind
+  await prisma.$transaction([
+    prisma.address_challenges.deleteMany({}),
+    prisma.investments.deleteMany({}),
+    prisma.oracle_logs.deleteMany({}),
+    prisma.batches.deleteMany({}),
+    prisma.payments.deleteMany({}),
+    prisma.agreements.deleteMany({}),
+    prisma.users.deleteMany({})
+  ])
 }
 // Auth middleware refuses to start without a strong secret; use a fixed test-only value
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'integration-test-secret-0123456789abcdef'
 
 import { AuthMiddleware } from '../src/middleware/auth'
 import agreementRoutes from '../src/routes/agreements'
-import readingRoutes from '../src/routes/readings'
+import { createHealthCheck } from '../src/utils/health'
 import paymentRoutes from '../src/routes/payments'
 import authRoutes from '../src/routes/auth'
+import { createScoredBatch } from './helpers/scoredBatch'
 
 // Jest types
 declare const jest: any
@@ -155,19 +152,16 @@ describe('W.A.T.A. Chain Integration Tests', () => {
 
 
     // Health check endpoint (must be before error handling)
-    app.get('/api/health', (req, res) => {
-      res.json({
-        status: 'healthy',
-        timestamp: new Date().toISOString(),
-        services: { database: true, hedera: true, relayer: true },
-        version: '1.0.0'
-      })
+    // Same health check as the server, against the real test database; the Mirror probe is faked (no network in tests).
+    const healthCheck = createHealthCheck({ pingDatabase: () => database.ping(), pingMirror: async () => {}, now: () => Date.now() })
+    app.get('/api/health', async (req, res) => {
+      const report = await healthCheck()
+      res.status(report.status === 'unhealthy' ? 503 : 200).json(report)
     })
 
     // Setup routes
     app.use('/api/auth', authRoutes)
     app.use('/api/agreements', agreementRoutes(hederaService, database))
-    app.use('/api/readings', readingRoutes(database))
     // HCS publication is stubbed: no network in tests
     const audit = { publishAuditRecord: async () => '0.0.7@1758983593.000000002' }
     app.use('/api/payments', paymentRoutes(hederaService, database, { audit }))
@@ -189,22 +183,6 @@ describe('W.A.T.A. Chain Integration Tests', () => {
         error: err.message || 'Internal server error'
       })
     })
-
-    // Clean up database first
-    try {
-      await prisma.$transaction([
-        prisma.oracle_logs.deleteMany(),
-        prisma.audit_records.deleteMany(),
-        prisma.payments.deleteMany(),
-        prisma.readings.deleteMany(),
-        prisma.batches.deleteMany(),
-        prisma.agreements.deleteMany(),
-        prisma.investments.deleteMany(),
-        prisma.users.deleteMany()
-      ])
-    } catch (error) {
-      // Ignore errors if tables don't exist yet
-    }
 
     // Create test user directly in database and generate token
     // Clean database before creating test user
@@ -243,12 +221,7 @@ describe('W.A.T.A. Chain Integration Tests', () => {
 
       expect(response.body).toMatchObject({
         status: 'healthy',
-        services: {
-          database: true,
-          hedera: true,
-          relayer: true
-        },
-        version: '1.0.0'
+        services: { database: true, mirror: true }
       })
     })
   })
@@ -318,157 +291,6 @@ describe('W.A.T.A. Chain Integration Tests', () => {
     })
   })
 
-  describe('POST /api/readings/simulate - Reading Simulation', () => {
-    let agreementId: number
-
-    beforeEach(async () => {
-      // Create an agreement first
-      const agreementData = {
-        producerName: 'Test Producer',
-        producerAddress: '0x742d35Cc6639C0532fEb217F5e4B9af48Bf9bA2A',
-        baseValue: 1000,
-        hectares: 50,
-        locationLat: -23.5505,
-        locationLng: -46.6333,
-        durationDays: 365
-      }
-
-      const response = await request(app)
-        .post('/api/agreements')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send(agreementData)
-
-      agreementId = response.body.data.id
-    })
-
-    it('should generate valid turbidity reading (0-20 NTU)', async () => {
-      const response = await request(app)
-        .post('/api/readings/simulate')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({ agreementId })
-        .expect(201)
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: expect.objectContaining({
-          id: expect.any(Number),
-          agreementId: agreementId,
-          turbidityNtu: expect.any(Number),
-          isSimulated: true,
-          auditHash: expect.any(String),
-          timestamp: expect.any(String)
-        })
-      })
-
-      // Verify turbidity is within valid range (0-100 NTU) - Business Rule
-      expect(response.body.data.turbidityNtu).toBeGreaterThanOrEqual(0)
-      expect(response.body.data.turbidityNtu).toBeLessThanOrEqual(100)
-    })
-
-    it('should reject simulation without agreementId', async () => {
-      const response = await request(app)
-        .post('/api/readings/simulate')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({})
-        .expect(400)
-
-      expect(response.body).toMatchObject({
-        success: false,
-        error: expect.stringContaining('Missing required field: agreementId')
-      })
-    })
-  })
-
-  describe('POST /api/readings/submit - Reading Submission', () => {
-    let agreementId: number
-
-    beforeEach(async () => {
-      // Create an agreement first
-      const agreementData = {
-        producerName: 'Test Producer',
-        producerAddress: '0x742d35Cc6639C0532fEb217F5e4B9af48Bf9bA2A',
-        baseValue: 1000,
-        hectares: 50,
-        locationLat: -23.5505,
-        locationLng: -46.6333,
-        durationDays: 365
-      }
-
-      const response = await request(app)
-        .post('/api/agreements')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send(agreementData)
-
-      agreementId = response.body.data.id
-    })
-
-    it('should accept valid reading and call recordAudit', async () => {
-      const readingData = {
-        agreementId: agreementId,
-        turbidityNtu: 8.5,
-        locationLat: -23.5505,
-        locationLng: -46.6333
-      }
-
-      const response = await request(app)
-        .post('/api/readings/submit')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send(readingData)
-        .expect(201)
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: expect.objectContaining({
-          id: expect.any(Number),
-          agreementId: agreementId,
-          turbidityNtu: 8.5,
-          auditHash: expect.any(String),
-          timestamp: expect.any(String)
-        })
-      })
-    })
-
-    it('should reject reading with invalid turbidity range', async () => {
-      const invalidReadingData = {
-        agreementId: agreementId,
-        turbidityNtu: 150, // Above valid range (0-100 NTU) - Business Rule
-      }
-
-      const response = await request(app)
-        .post('/api/readings/submit')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send(invalidReadingData)
-        .expect(400)
-
-      expect(response.body).toMatchObject({
-        success: false,
-        error: expect.stringContaining('Turbidity must be between 0 and 100 NTU')
-      })
-    })
-
-    it('should save reading in database', async () => {
-      const readingData = {
-        agreementId: agreementId,
-        turbidityNtu: 5.0,
-        locationLat: -23.5505,
-        locationLng: -46.6333
-      }
-
-      await request(app)
-        .post('/api/readings/submit')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send(readingData)
-        .expect(201)
-
-      // Verify it's saved in database
-      const readings = await database.getReadingsByAgreement(agreementId, 10)
-      expect(readings.length).toBeGreaterThan(0)
-      
-      const lastReading = readings[0]
-      expect(lastReading.turbidity_ntu).toBe(5.0)
-    })
-  })
-
   describe('POST /api/payments/trigger-check - Payment Trigger', () => {
     let agreementId: number
 
@@ -495,29 +317,11 @@ describe('W.A.T.A. Chain Integration Tests', () => {
     })
 
     it('should return automatic payment processing message for V3', async () => {
-      // Add compliant readings
       const compliantReadings = [8.0, 7.5, 9.0, 6.5, 8.5]
       
-      for (const turbidity of compliantReadings) {
-        await request(app)
-          .post('/api/readings/submit')
-          .set('Authorization', `Bearer ${authToken}`)
-          .send({
-            agreementId: agreementId,
-            turbidityNtu: turbidity,
-            locationLat: -23.5505,
-            locationLng: -46.6333
-          })
-      }
 
       // Create a batch for testing
-      const batchId = await database.createBatch({
-        agreementId: agreementId,
-        auditHash: 'test-audit-hash',
-        score: 0.8,
-        readingsCount: compliantReadings.length,
-        averageTurbidity: compliantReadings.reduce((a, b) => a + b, 0) / compliantReadings.length
-      })
+      const batchId = await createScoredBatch(database, { agreementId: agreementId, auditHash: 'test-audit-hash', score: 0.8, readingsCount: compliantReadings.length })
       // The oracle submits the batch to the escrow; the batch is the on-chain period
       await database.updateBatchStatus(batchId, 'submitted', new Date(), batchId)
 
@@ -536,29 +340,11 @@ describe('W.A.T.A. Chain Integration Tests', () => {
     })
 
     it('should return automatic payment processing message for V3 (even with non-compliant readings)', async () => {
-      // Add non-compliant readings
       const nonCompliantReadings = [15.0, 12.5, 18.0, 14.5, 16.5]
       
-      for (const turbidity of nonCompliantReadings) {
-        await request(app)
-          .post('/api/readings/submit')
-          .set('Authorization', `Bearer ${authToken}`)
-          .send({
-            agreementId: agreementId,
-            turbidityNtu: turbidity,
-            locationLat: -23.5505,
-            locationLng: -46.6333
-          })
-      }
 
       // Create a batch for testing with low score
-      const batchId = await database.createBatch({
-        agreementId: agreementId,
-        auditHash: 'test-audit-hash-2',
-        score: 0.8,
-        readingsCount: nonCompliantReadings.length,
-        averageTurbidity: nonCompliantReadings.reduce((a, b) => a + b, 0) / nonCompliantReadings.length
-      })
+      const batchId = await createScoredBatch(database, { agreementId: agreementId, auditHash: 'test-audit-hash-2', score: 0.8, readingsCount: nonCompliantReadings.length })
       await database.updateBatchStatus(batchId, 'submitted', new Date(), batchId)
 
       const response = await request(app)
@@ -590,29 +376,11 @@ describe('W.A.T.A. Chain Integration Tests', () => {
     })
 
     it('should return automatic payment processing message for V3 (payment record creation)', async () => {
-      // Add compliant readings
       const compliantReadings = [5.0, 6.0, 7.0]
       
-      for (const turbidity of compliantReadings) {
-        await request(app)
-          .post('/api/readings/submit')
-          .set('Authorization', `Bearer ${authToken}`)
-          .send({
-            agreementId: agreementId,
-            turbidityNtu: turbidity,
-            locationLat: -23.5505,
-            locationLng: -46.6333
-          })
-      }
 
       // Create a batch for testing
-      const batchId = await database.createBatch({
-        agreementId: agreementId,
-        auditHash: 'test-audit-hash-3',
-        score: 0.9,
-        readingsCount: compliantReadings.length,
-        averageTurbidity: compliantReadings.reduce((a, b) => a + b, 0) / compliantReadings.length
-      })
+      const batchId = await createScoredBatch(database, { agreementId: agreementId, auditHash: 'test-audit-hash-3', score: 0.9, readingsCount: compliantReadings.length })
       // The oracle submits the batch to the escrow; the batch is the on-chain period
       await database.updateBatchStatus(batchId, 'submitted', new Date(), batchId)
 
@@ -678,71 +446,6 @@ describe('W.A.T.A. Chain Integration Tests', () => {
       })
 
       expect(response.body.data.length).toBeGreaterThanOrEqual(2)
-    })
-  })
-
-  describe('GET /api/readings/recent - Recent Readings', () => {
-    beforeEach(async () => {
-      // Create agreement and readings
-      const agreementData = {
-        producerName: 'Test Producer',
-        producerAddress: '0x742d35Cc6639C0532fEb217F5e4B9af48Bf9bA2A',
-        baseValue: 1000,
-        hectares: 50,
-        locationLat: -23.5505,
-        locationLng: -46.6333,
-        durationDays: 365
-      }
-
-      const agreementResponse = await request(app)
-        .post('/api/agreements')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send(agreementData)
-
-      const agreementId = agreementResponse.body.data.id
-
-      // Add some readings
-      const readings = [8.0, 7.5, 9.0]
-      for (const turbidity of readings) {
-        await request(app)
-          .post('/api/readings/submit')
-          .set('Authorization', `Bearer ${authToken}`)
-          .send({
-            agreementId: agreementId,
-            turbidityNtu: turbidity,
-            locationLat: -23.5505,
-            locationLng: -46.6333
-          })
-      }
-    })
-
-    it('should return recent readings', async () => {
-      const response = await request(app)
-        .get('/api/readings/recent')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200)
-
-      expect(response.body).toMatchObject({
-        success: true,
-        data: expect.arrayContaining([
-          expect.objectContaining({
-            turbidity_ntu: expect.any(Number),
-            timestamp: expect.any(String),
-            agreement: expect.objectContaining({
-              producer_name: expect.any(String)
-            })
-          })
-        ])
-      })
-    })
-
-    it('should respect limit parameter', async () => {
-      const response = await request(app)
-        .get('/api/readings/recent?limit=2')
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200)
-
-      expect(response.body.data.length).toBeLessThanOrEqual(2)
     })
   })
 

@@ -1,29 +1,44 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+/**
+ * @title OracleManager
+ * @notice Registry of the accounts that may submit period scores to the escrow. The owner changes in two
+ * steps (propose, then accept by the new owner), so ownership can never be handed to an address nobody
+ * controls. For the pilot the owner is the escrow's 2-of-3 administration account.
+ */
 contract OracleManager {
     address public owner;
+    address public pendingOwner;
     mapping(address => bool) public authorizedOracles;
     address[] public oraclesList;
 
     event OracleAuthorized(address indexed oracle, uint256 timestamp);
     event OracleRevoked(address indexed oracle, uint256 timestamp);
+    event OwnershipProposed(address indexed currentOwner, address indexed proposedOwner);
+    event OwnershipTransferred(address indexed previousOwner, address indexed newOwner);
 
     modifier onlyOwner() {
         require(msg.sender == owner, "Only owner can call this function");
         _;
     }
 
-    modifier onlyAuthorizedOracle() {
-        require(
-            authorizedOracles[msg.sender],
-            "Only authorized oracle can call this function"
-        );
-        _;
-    }
-
     constructor() {
         owner = msg.sender;
+    }
+
+    /// @notice Names the next owner. Nothing changes until that account calls acceptOwnership.
+    function proposeOwner(address newOwner) external onlyOwner {
+        require(newOwner != address(0), "Invalid owner address");
+        pendingOwner = newOwner;
+        emit OwnershipProposed(msg.sender, newOwner);
+    }
+
+    function acceptOwnership() external {
+        require(msg.sender == pendingOwner, "Only pending owner can accept");
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = msg.sender;
+        pendingOwner = address(0);
     }
 
     function authorizeOracle(address oracle) external onlyOwner {

@@ -4,7 +4,7 @@
  * so no connection is opened; the operator key is generated per test and never used.
  */
 import { Client, PrivateKey } from '@hashgraph/sdk'
-import { createHederaClient, resolveHederaNetwork } from '../../src/utils/hederaNetwork'
+import { createHederaClient, resolveChainId, resolveHederaNetwork } from '../../src/utils/hederaNetwork'
 import { HederaService } from '../../src/services/hedera'
 
 const ENV_KEYS = ['HEDERA_NETWORK', 'HEDERA_ACCOUNT_ID', 'HEDERA_PRIVATE_KEY', 'CONTRACT_ADDRESS'] as const
@@ -30,7 +30,7 @@ afterEach(() => {
 })
 
 describe('resolveHederaNetwork', () => {
-  it.each(['testnet', 'mainnet'])('accepts %s', (value) => {
+  it.each(['testnet', 'mainnet', 'local'])('accepts %s', (value) => {
     expect(resolveHederaNetwork(value)).toBe(value)
   })
 
@@ -99,5 +99,25 @@ describe('HederaService.initialize follows HEDERA_NETWORK', () => {
     expect((service as any).client).toBeNull()
     expect(forTestnet).not.toHaveBeenCalled()
     expect(forMainnet).not.toHaveBeenCalled()
+  })
+})
+
+describe('local network', () => {
+  it('needs an explicit loopback consensus address and builds a client for it', () => {
+    const forNetwork = jest.spyOn(Client, 'forNetwork').mockReturnValue(testnetClient as any)
+    expect(() => createHederaClient('local', {})).toThrow('LOCAL_NODE_ADDRESS')
+    expect(() => createHederaClient('local', { LOCAL_NODE_ADDRESS: '35.237.200.180:50211' })).toThrow('LOCAL_NODE_ADDRESS')
+    createHederaClient('local', { LOCAL_NODE_ADDRESS: '127.0.0.1:35211' })
+    expect(forNetwork).toHaveBeenCalledTimes(1)
+    expect(forTestnet).not.toHaveBeenCalled()
+    expect(forMainnet).not.toHaveBeenCalled()
+  })
+
+  it('takes the chain id from the configuration and refuses public ids', () => {
+    expect(resolveChainId({ HEDERA_NETWORK: 'testnet' })).toBe(296)
+    expect(resolveChainId({ HEDERA_NETWORK: 'mainnet' })).toBe(295)
+    expect(resolveChainId({ HEDERA_NETWORK: 'local', HEDERA_CHAIN_ID: '298' })).toBe(298)
+    expect(() => resolveChainId({ HEDERA_NETWORK: 'local' })).toThrow('HEDERA_CHAIN_ID is required')
+    for (const id of ['295', '296', '297']) expect(() => resolveChainId({ HEDERA_NETWORK: 'local', HEDERA_CHAIN_ID: id })).toThrow('public Hedera chain id')
   })
 })

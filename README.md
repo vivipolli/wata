@@ -1,187 +1,138 @@
-# W.A.T.A. Chain - Water Quality PES Platform
+<p align="center">
+  <img src="docs/readme/hero.svg" width="100%" alt="W.A.T.A. Payment for water ecosystem services, with public proof on Hedera. 5th place in the DLT for Operations track of the Hedera Africa Hackathon 2025, the only Brazilian project among the winners.">
+</p>
 
-A blockchain-based Payment for Ecosystem Services (PES) platform for water quality monitoring and automated payments using Hedera Hashgraph.
+<p align="center">
+  <a href="#recognition"><img src="docs/readme/badge-award.svg" height="30" alt="5th place, Hedera Africa Hackathon 2025"></a>
+  <a href="#live-on-hedera-testnet"><img src="docs/readme/badge-testnet.svg" height="30" alt="Live on Hedera testnet"></a>
+  <a href="#live-on-hedera-testnet"><img src="docs/readme/badge-sourcify.svg" height="30" alt="3 contracts verified on Sourcify, exact match"></a>
+  <a href="#built-to-be-trusted"><img src="docs/readme/badge-tests.svg" height="30" alt="1,905 automated tests, all passing"></a>
+</p>
 
-## 🎥 Pitch Video
+<h3 align="center">Paying for clean water, with proof anyone can check.</h3>
 
-[![W.A.T.A. Chain Demo](https://img.youtube.com/vi/GiOs8k2sy3E/maxresdefault.jpg)](https://youtu.be/GiOs8k2sy3E)
+<p align="center">
+  <a href="https://catitodev.github.io/wata-demosite/"><b>Website</b></a> &nbsp;·&nbsp;
+  <a href="https://catitodev.github.io/wata-demosite/app/"><b>Try the demo app</b></a> &nbsp;·&nbsp;
+  <a href="https://catitodev.github.io/wata-demosite/#filme"><b>Watch the film</b></a> &nbsp;·&nbsp;
+  <a href="#live-on-hedera-testnet"><b>Contracts on HashScan</b></a>
+</p>
 
-> **[▶️ Watch on YouTube](https://youtu.be/GiOs8k2sy3E?si=YnhDrppiQJK-FPxI)**
+---
 
-## 🎯 Project Overview
+Rural producers who protect springs and riverbanks deliver cleaner water to everyone downstream. Payment for ecosystem services (PES) rewards that work, but today the proof is slow paperwork and the payment depends on trust.
 
-W.A.T.A. Chain (Water Accountability Transaction Automation) is a decentralized platform that automates payments for environmental services (PES) based on water quality data collected via IoT and processed through oracles on the Hedera Hashgraph network.
+**W.A.T.A. (Water Accountability and Transaction Automation)** turns that into a verifiable cycle. Public water-quality data are scored period by period, the funder's money waits in a smart contract on Hedera, and the producer is paid when the water meets the agreed standard. Every step leaves a public record that a funder, a basin committee or an auditor can check for themselves, without asking anyone.
 
-The architecture implements a three-layer solution that connects IoT sensors in the field, data validation oracles, and smart contracts on the blockchain, creating a transparent and automated system for compensating rural producers for environmental conservation practices.
+## Recognition
 
-### System Objectives
+<p align="center">
+  <img src="docs/readme/award-numbers.svg" width="100%" alt="5th place in the DLT for Operations track; the only Brazilian project among the winners; 13,000+ developers; 1,300+ projects submitted">
+</p>
 
-• **Automate environmental services payments** based on verifiable data
-• **Reduce transaction costs and intermediation** in PES programs  
-• **Increase transparency and reliability** through blockchain technology
-• **Facilitate access for small producers** to environmental compensation programs
-• **Create a scalable model** for different regions and types of environmental services
+W.A.T.A. was awarded **5th place in the DLT for Operations track of the Hedera Africa Hackathon 2025**, and it is **the only Brazilian project among the winners**. The organisers announced the edition as the largest Web3 hackathon in the world, with more than 13,000 developers and more than 1,300 projects submitted. The award brought W.A.T.A. into the Hedera Africa Hackathon Incubation Program.
 
-## 🏗️ Architecture
+<sub>Source: <a href="https://africa.com/whats-happening/2025-hedera-africa-hackathon-announces-winners-officially-becomes-the-largest-web3-hackathon-globally">2025 Hedera Africa Hackathon announces winners</a>, Africa.com, 30 April 2026.</sub>
 
-W.A.T.A. Chain implements a three-layer decentralized architecture:
+## The film
 
-### Layer 1: IoT Data Collection
-- **IoT Sensors**: Water quality monitoring devices in the field
-- **Data Validation**: Oracle services for data verification and processing
-- **Real-time Monitoring**: Continuous water quality assessment
+<p align="center">
+  <a href="https://catitodev.github.io/wata-demosite/#filme"><img src="docs/readme/film-poster.jpg" width="100%" alt="Watch the W.A.T.A. film, 56 seconds"></a>
+</p>
 
-### Layer 2: Blockchain Infrastructure  
-- **Smart Contracts**: Solidity (PESContract.sol) on Hedera Hashgraph
-- **Oracle Integration**: Data validation and processing oracles
-- **Relayer Pattern**: Automated payment processing and execution
+<p align="center"><sub>From a river with no proof to a payment with a public record, in under a minute. The app screens show illustrative data.</sub></p>
 
-### Layer 3: Application Layer
-- **Frontend**: React + Vite + Tailwind CSS
-- **Backend**: Node.js + Express + SQLite
-- **Blockchain**: Hedera Hashgraph Testnet
-- **Smart Contracts**: Solidity (PESContract.sol)
-- **Relayer Pattern**: Automated payment processing
+## How it works
 
-## 🧪 Testing
+<table>
+  <tr>
+    <td align="center" width="20%"><img src="docs/readme/step-measure.svg" width="80" alt=""><br><b>Measure</b></td>
+    <td align="center" width="20%"><img src="docs/readme/step-score.svg" width="80" alt=""><br><b>Score</b></td>
+    <td align="center" width="20%"><img src="docs/readme/step-escrow.svg" width="80" alt=""><br><b>Escrow</b></td>
+    <td align="center" width="20%"><img src="docs/readme/step-decide.svg" width="80" alt=""><br><b>Decide</b></td>
+    <td align="center" width="20%"><img src="docs/readme/step-pay.svg" width="80" alt=""><br><b>Pay and record</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><sub>Public monitoring data from INEA, the Rio de Janeiro state environment institute, imported station by station. Every row is imported or reported with its reason.</sub></td>
+    <td valign="top"><sub>Each period is scored against the CONAMA 357 class 2 limits, with parameter weights from INEA's water-quality index.</sub></td>
+    <td valign="top"><sub>The funder deposits into <code>PESEscrowV3</code>. Only the funder fixed for the agreement can deposit, and a score below the threshold is final.</sub></td>
+    <td valign="top"><sub>In governed agreements a manager decides under a registered <b>CoorRe</b> mandate, and the backend checks that the on-chain event matches the signed decision.</sub></td>
+    <td valign="top"><sub>Approved periods are paid to the producer. Audit records go to a Hedera Consensus Service topic, and each paid period can be certified as an NFT.</sub></td>
+  </tr>
+</table>
 
-W.A.T.A. Chain includes comprehensive test suites for both smart contracts and backend services.
+Contract reads go through the Hedera Mirror Node, with no fee and no key. Only signed writes use the Hedera SDK.
 
-### Run All Tests
+**CoorRe** is the governance layer behind the Decide step: a mandate names who may decide, on which agreements and within which limits, and every decision is checked against it before any money moves. CoorRe is by Clarkson Bartalini and Ramon Porto, under Apache-2.0 (see [`contracts/contracts/COORRE_NOTICE.md`](contracts/contracts/COORRE_NOTICE.md)).
 
-```bash
-# Execute complete test suite
-./run-all-tests.sh
-```
+## Live on Hedera testnet
 
-### Individual Test Suites
+The current contracts were deployed on **20 November 2026**, after an audit and a full rehearsal on a local Hedera network. Their source is published and verified on Sourcify with an exact match, so anyone can confirm that the code on the ledger is the code in this repository.
 
-```bash
-# Smart Contract Tests (Hardhat)
-cd contracts && yarn test
+| Contract | Role | Hedera ID | Verified source |
+|---|---|---|---|
+| `PESEscrowV3` v3.2 | Holds the deposit and releases each approved period | [0.0.11546447](https://hashscan.io/testnet/contract/0.0.11546447) | [Sourcify](https://repo.sourcify.dev/296/0x0000000000000000000000000000000000b02f4f) |
+| `CoorReMandateGate` | Financial manager: decisions under a CoorRe mandate | [0.0.11546465](https://hashscan.io/testnet/contract/0.0.11546465) | [Sourcify](https://repo.sourcify.dev/296/0x0000000000000000000000000000000000b02f61) |
+| `OracleManager` | Authorises the oracle that submits the scores | [0.0.11546416](https://hashscan.io/testnet/contract/0.0.11546416) | [Sourcify](https://repo.sourcify.dev/296/0x0000000000000000000000000000000000b02f30) |
 
-# Backend Integration Tests (Jest)
-cd backend && yarn test:coverage
-```
+Administration uses a 2-of-3 threshold key. The full deployment record, with every transaction id and its fee, is in [`contracts/deployments/hedera-testnet-escrow-v3-2.json`](contracts/deployments/hedera-testnet-escrow-v3-2.json).
 
-For detailed testing documentation, see [TESTING.md](TESTING.md).
+**Already proven.** In October 2026, a pilot on the previous escrow ran 4 agreements on public INEA data from 4 monitoring stations: 18 payments were released (36 HBAR), and 1 period was refused because its score of 63 was below the threshold. That escrow was then closed on the ledger, and the unused 6 HBAR went back to the funder.
 
-## 🚀 Quick Start
+**Next.** The institutional pilot on v3.2, with the three roles (producer, funder and manager), at least 30 transactions over at least 2 payment cycles, and the first 10 NFT certificates.
 
-### Prerequisites
+> Everything here runs on the Hedera **testnet**. No real money moves.
 
-- Node.js 18+
-- Yarn or npm
-- Hedera Testnet account with HBAR
+## Try it
 
-### 1. Smart Contract Deployment
+- **[Website](https://catitodev.github.io/wata-demosite/)**: the project in a few minutes, with the film.
+- **[Demo app](https://catitodev.github.io/wata-demosite/app/)**: the real interface for producers, funders and managers, running in your browser with illustrative data and a simulated wallet. Nothing is sent anywhere.
+- **[Hackathon pitch](https://youtu.be/GiOs8k2sy3E)**: the original submission video.
 
-```bash
-cd contracts
+## Built to be trusted
 
-# Install dependencies
-yarn install
+Money and public proof leave no room for shortcuts, so the code is held to that standard.
 
-# Copy environment file
-cp .env.example .env
+- **1,905 automated tests, all passing:** 1,160 in the backend (access control, safety and database), 615 in the interface and 130 on the contracts, including randomized accounting invariants.
+- **Pull payments and re-entrancy guards** in the escrow: a producer whose account refuses HBAR can pull the payment to another account of their choice, and nobody else, the admin included, can move it.
+- **Code guards** in [`tools/guards`](tools/guards) stop patterns that must never return, such as a secret, a local path or an internal note in a tracked file.
+- **No keys in the repository.** Configuration comes from environment variables, and the deployment records hold ids and hashes only.
 
-# Edit .env with your Hedera private key
-# PRIVATE_KEY=0x...
+## Repository
 
-# Compile contracts
-yarn hardhat compile
+| Path | Contents |
+|---|---|
+| `contracts/` | Solidity 0.8.28 with Hardhat: `PESEscrowV3`, `OracleManager`, `CoorReMandateGate` and their tests |
+| `backend/` | Express and Prisma (SQLite): authentication, wallet linking by signed challenge, scoring, escrow, decisions, certificates, deploy and pilot scripts |
+| `frontend/` | React 19, Vite and wagmi (Hedera testnet, chain id 296): producer, funder and manager screens, agreements and certificates, in Portuguese and English, light and dark themes |
+| `contracts/deployments/` | Public records of deployments and rehearsals (ids and hashes only, never keys) |
+| `tools/guards/` | Code guards run on every tracked file |
 
-# Deploy to Hedera Testnet
-yarn hardhat run scripts/deploy.ts --network hedera_testnet
-```
-
-After deployment, copy the contract address to your backend `.env` file.
-
-### 2. Backend Setup
-
-```bash
-cd backend
-
-# Install dependencies
-yarn install
-
-# Copy environment file
-cp .env.example .env
-
-# Edit .env with your configuration:
-# HEDERA_ACCOUNT_ID=0.0.123456
-# HEDERA_PRIVATE_KEY=302e020100300506032b657004220420...
-# CONTRACT_ADDRESS=0x... (from deployment)
-# CONTRACT_OWNER_PRIVATE_KEY=0x...
-
-# Start the backend
-yarn dev
-```
-
-### 3. Frontend Setup
+## Running locally
 
 ```bash
-cd frontend
+cd backend && yarn install --frozen-lockfile
+npx tsc --noEmit
+yarn test:security        # access control and safety suite, no database
+yarn test                 # full suite on a throwaway SQLite database
 
-# Install dependencies
-yarn install
+cd ../contracts && npx hardhat test
 
-# Start development server
-yarn dev
+cd ../frontend && yarn install --frozen-lockfile
+yarn test && npx tsc --noEmit && yarn build
+
+cd .. && node tools/guards/check.mjs
 ```
 
-## 📋 Core Features
+Configuration comes from environment variables (see `backend/.env.example`). Secrets are never committed. The backend listens on `127.0.0.1` unless `HOST` is set, and `start` applies the Prisma migrations to the database given by `DATABASE_URL`.
 
-### Smart Contract (PESContract.sol)
+## Team
 
-- `createAgreement()` - Register new PES agreements
-- `requestPayment()` - Trigger payment requests based on compliance
-- `recordAudit()` - Record audit hashes for transparency
-- Event emission for off-chain processing
+- **Clarkson Bartalini**, Lead Developer & Co-founder. Marine biologist, full-stack developer, postgraduate student in ESG compliance in operations.
+- **Ramon Porto**, Project Coordinator & Co-founder. Environmental manager, master's student in water resources management and regulation.
 
-### Backend API
+Contact: [contato@datzit.com.br](mailto:contato@datzit.com.br)
 
-- **POST /api/agreements** - Create new agreements
-- **POST /api/readings/simulate** - Generate simulated water quality readings
-- **POST /api/readings/submit** - Submit real sensor readings
-- **POST /api/payments/trigger-check** - Check compliance and trigger payments
+---
 
-### Relayer Service
-
-The relayer service monitors blockchain events and processes payments:
-
-1. Listens for `PaymentRequested` events
-2. Validates payment conditions
-3. Executes HBAR transfers using Hedera SDK
-4. Updates payment status in database
-
-### Frontend Components
-
-- **Dashboard** - Overview of agreements, readings, and compliance
-- **Contract Registration** - Create new PES agreements
-- **Monitoring** - View water quality data and compliance status
-- **Notifications** - System alerts and payment confirmations
-
-## 🔄 User Flow
-
-1. **Agreement Creation**: Producer registers agreement with area, value, and location
-2. **Water Monitoring**: System receives turbidity readings (simulated or real)
-3. **Compliance Check**: Backend calculates average turbidity over time period
-4. **Payment Trigger**: If compliance met (≤10 NTU), payment is requested
-5. **Automated Payment**: Relayer processes payment and transfers HBAR
-6. **Audit Trail**: All actions recorded on blockchain for transparency
-
-## 📊 Monitoring & Analytics
-
-- Real-time water quality dashboards
-- Compliance rate tracking
-- Payment history and status
-- Audit trail visualization
-
-## 🔒 Security Considerations
-
-- Private keys stored in environment variables
-- Off-chain data storage for sensitive information
-- On-chain storage limited to essential data (hashes, addresses, values)
-- Relayer pattern for secure payment processing
-
+<p align="center"><sub>© 2026 W.A.T.A. Tecnologia e Impacto Inova Simples (I.S.)</sub></p>

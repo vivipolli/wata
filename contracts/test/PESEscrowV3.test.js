@@ -8,8 +8,14 @@ const THRESHOLD = 70;
 const PERIOD_AMOUNT = ethers.parseEther("1");
 const APPROVAL_WINDOW = 24 * 60 * 60;
 
-const State = { None: 0n, PendingApproval: 1n, Approved: 2n, Released: 3n, Rejected: 4n, InReview: 5n, ClosedNoPay: 6n };
+const State = { None: 0n, PendingApproval: 1n, Approved: 2n, Released: 3n, Rejected: 4n, InReview: 5n, ClosedNoPay: 6n, BelowThreshold: 7n, Reopened: 8n };
 const Mode = { AUTO: 0, HYBRID: 1 };
+const PERIODS = 50;
+const MANAGER_DELAY = 24 * 60 * 60;
+async function hashOf(escrow, agreementId, periodId) {
+  return (await escrow.getPeriod(agreementId, periodId)).auditHash;
+}
+
 
 function hash(label) {
   return ethers.keccak256(ethers.toUtf8Bytes(label));
@@ -27,7 +33,8 @@ async function deployFixture() {
     await oracleManager.getAddress(),
     admin.address,
     financialManager.address,
-    APPROVAL_WINDOW
+    APPROVAL_WINDOW,
+    MANAGER_DELAY
   );
   await escrow.waitForDeployment();
 
@@ -36,13 +43,13 @@ async function deployFixture() {
 
 // Agreement 0 in AUTO mode, funded with `funding` by `funder`.
 async function autoAgreement(ctx, funding = ethers.parseEther("5")) {
-  await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
+  await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
   await ctx.escrow.connect(ctx.funder).deposit(0, { value: funding });
   return 0;
 }
 
 async function hybridAgreement(ctx, funding = ethers.parseEther("5")) {
-  await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.HYBRID);
+  await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.HYBRID, PERIODS);
   await ctx.escrow.connect(ctx.funder).deposit(0, { value: funding });
   return 0;
 }
@@ -65,10 +72,10 @@ describe("PESEscrowV3", function () {
       const { oracleManager, admin, financialManager } = await loadFixture(deployFixture);
       const Escrow = await ethers.getContractFactory("PESEscrowV3");
       const om = await oracleManager.getAddress();
-      await expect(Escrow.deploy(ethers.ZeroAddress, admin.address, financialManager.address, 1)).to.be.revertedWithCustomError(Escrow, "ZeroAddress");
-      await expect(Escrow.deploy(om, ethers.ZeroAddress, financialManager.address, 1)).to.be.revertedWithCustomError(Escrow, "ZeroAddress");
-      await expect(Escrow.deploy(om, admin.address, ethers.ZeroAddress, 1)).to.be.revertedWithCustomError(Escrow, "ZeroAddress");
-      await expect(Escrow.deploy(om, admin.address, financialManager.address, 0)).to.be.revertedWithCustomError(Escrow, "InvalidParams");
+      await expect(Escrow.deploy(ethers.ZeroAddress, admin.address, financialManager.address, 1, 1)).to.be.revertedWithCustomError(Escrow, "ZeroAddress");
+      await expect(Escrow.deploy(om, ethers.ZeroAddress, financialManager.address, 1, 1)).to.be.revertedWithCustomError(Escrow, "ZeroAddress");
+      await expect(Escrow.deploy(om, admin.address, ethers.ZeroAddress, 1, 1)).to.be.revertedWithCustomError(Escrow, "ZeroAddress");
+      await expect(Escrow.deploy(om, admin.address, financialManager.address, 0, 1)).to.be.revertedWithCustomError(Escrow, "InvalidParams");
     });
 
     it("refuses HBAR sent directly, so no balance exists without an agreement", async function () {
@@ -80,19 +87,22 @@ describe("PESEscrowV3", function () {
   describe("Agreements", function () {
     it("lets only the admin create agreements, and the first on-chain ID is 0", async function () {
       const ctx = await loadFixture(deployFixture);
-      await expect(ctx.escrow.connect(ctx.stranger).createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO)).to.be.revertedWithCustomError(ctx.escrow, "NotAdmin");
-      await expect(ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO))
-        .to.emit(ctx.escrow, "AgreementCreated").withArgs(0, ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
-      await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.HYBRID);
+      await expect(ctx.escrow.connect(ctx.stranger).createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(ctx.escrow, "NotAdmin");
+      await expect(ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS))
+        .to.emit(ctx.escrow, "AgreementCreated").withArgs(0, ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.HYBRID, PERIODS);
+      expect((await ctx.escrow.getAgreement(0)).funder).to.equal(ctx.funder.address); // fixed before any deposit
       expect(await ctx.escrow.agreementCount()).to.equal(2);
     });
 
     it("rejects invalid parameters", async function () {
-      const { escrow, producer } = await loadFixture(deployFixture);
-      await expect(escrow.createAgreement(ethers.ZeroAddress, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO)).to.be.revertedWithCustomError(escrow, "ZeroAddress");
-      await expect(escrow.createAgreement(producer.address, 0, THRESHOLD, Mode.AUTO)).to.be.revertedWithCustomError(escrow, "InvalidParams");
-      await expect(escrow.createAgreement(producer.address, PERIOD_AMOUNT, 0, Mode.AUTO)).to.be.revertedWithCustomError(escrow, "InvalidParams");
-      await expect(escrow.createAgreement(producer.address, PERIOD_AMOUNT, 101, Mode.AUTO)).to.be.revertedWithCustomError(escrow, "InvalidParams");
+      const { escrow, producer, funder } = await loadFixture(deployFixture);
+      await expect(escrow.createAgreement(ethers.ZeroAddress, funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(escrow, "ZeroAddress");
+      await expect(escrow.createAgreement(producer.address, ethers.ZeroAddress, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(escrow, "ZeroAddress");
+      await expect(escrow.createAgreement(producer.address, producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(escrow, "SameAccount");
+      await expect(escrow.createAgreement(producer.address, funder.address, 0, THRESHOLD, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(escrow, "InvalidParams");
+      await expect(escrow.createAgreement(producer.address, funder.address, PERIOD_AMOUNT, 0, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(escrow, "InvalidParams");
+      await expect(escrow.createAgreement(producer.address, funder.address, PERIOD_AMOUNT, 101, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(escrow, "InvalidParams");
     });
 
     it("reverts on unknown agreement IDs", async function () {
@@ -102,10 +112,10 @@ describe("PESEscrowV3", function () {
     });
   });
 
-  describe("Deposits (one funder per agreement)", function () {
-    it("makes the first depositor the funder and credits the agreement balance", async function () {
+  describe("Deposits (funder fixed by the admin)", function () {
+    it("credits deposits from the funder set at creation", async function () {
       const ctx = await loadFixture(deployFixture);
-      await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
       await expect(ctx.escrow.connect(ctx.funder).deposit(0, { value: 3n })).to.emit(ctx.escrow, "Deposited").withArgs(0, ctx.funder.address, 3n);
       await ctx.escrow.connect(ctx.funder).deposit(0, { value: 4n });
       const a = await ctx.escrow.getAgreement(0);
@@ -120,6 +130,32 @@ describe("PESEscrowV3", function () {
       await autoAgreement(ctx);
       await expect(ctx.escrow.connect(ctx.stranger).deposit(0, { value: 1 })).to.be.revertedWithCustomError(ctx.escrow, "NotFunder");
       await expect(ctx.escrow.connect(ctx.funder).deposit(0, { value: 0 })).to.be.revertedWithCustomError(ctx.escrow, "ZeroValue");
+    });
+
+    it("cannot be taken over by depositing first (front-running regression)", async function () {
+      const ctx = await loadFixture(deployFixture);
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
+      // An attacker racing the real funder with 1 unit must fail, and the real funder must still be able to fund.
+      await expect(ctx.escrow.connect(ctx.stranger).deposit(0, { value: 1 })).to.be.revertedWithCustomError(ctx.escrow, "NotFunder");
+      await expect(ctx.escrow.connect(ctx.producer).deposit(0, { value: 1 })).to.be.revertedWithCustomError(ctx.escrow, "NotFunder");
+      await ctx.escrow.connect(ctx.funder).deposit(0, { value: 5n });
+      const a = await ctx.escrow.getAgreement(0);
+      expect(a.funder).to.equal(ctx.funder.address);
+      expect(a.deposited).to.equal(5n);
+    });
+
+    it("lets only the admin correct the funder, and only before the first deposit", async function () {
+      const ctx = await loadFixture(deployFixture);
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
+      await expect(ctx.escrow.connect(ctx.funder).setFunder(0, ctx.stranger.address)).to.be.revertedWithCustomError(ctx.escrow, "NotAdmin");
+      await expect(ctx.escrow.setFunder(0, ethers.ZeroAddress)).to.be.revertedWithCustomError(ctx.escrow, "ZeroAddress");
+      await expect(ctx.escrow.setFunder(0, ctx.producer.address)).to.be.revertedWithCustomError(ctx.escrow, "SameAccount");
+      await expect(ctx.escrow.setFunder(7, ctx.stranger.address)).to.be.revertedWithCustomError(ctx.escrow, "AgreementNotFound");
+      await expect(ctx.escrow.setFunder(0, ctx.stranger.address))
+        .to.emit(ctx.escrow, "FunderChanged").withArgs(0, ctx.funder.address, ctx.stranger.address);
+      await expect(ctx.escrow.connect(ctx.funder).deposit(0, { value: 1 })).to.be.revertedWithCustomError(ctx.escrow, "NotFunder");
+      await ctx.escrow.connect(ctx.stranger).deposit(0, { value: 1 });
+      await expect(ctx.escrow.setFunder(0, ctx.funder.address)).to.be.revertedWithCustomError(ctx.escrow, "InvalidState");
     });
 
     it("rejects deposits into a deactivated agreement", async function () {
@@ -149,11 +185,12 @@ describe("PESEscrowV3", function () {
       expect(await ctx.escrow.freeBalance(0)).to.equal(ethers.parseEther("4"));
     });
 
-    it("rejects the period when the score is below the threshold, without reserving funds", async function () {
+    it("marks the period BelowThreshold when the score is below the threshold, without reserving funds", async function () {
       const ctx = await loadFixture(deployFixture);
       await autoAgreement(ctx);
-      await submit(ctx, 0, 1, "a", THRESHOLD - 1);
-      expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.Rejected);
+      await expect(submit(ctx, 0, 1, "a", THRESHOLD - 1))
+        .to.emit(ctx.escrow, "BatchSubmitted").withArgs(0, 1, hash("a"), THRESHOLD - 1, 1, State.BelowThreshold);
+      expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.BelowThreshold);
       expect((await ctx.escrow.getAgreement(0)).committed).to.equal(0);
     });
 
@@ -166,7 +203,7 @@ describe("PESEscrowV3", function () {
     it("rejects replays of an audit hash, even for another period or agreement", async function () {
       const ctx = await loadFixture(deployFixture);
       await autoAgreement(ctx);
-      await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
       await submit(ctx, 0, 1, "same");
       await expect(submit(ctx, 0, 1, "same")).to.be.revertedWithCustomError(ctx.escrow, "AuditHashUsed");
       await expect(submit(ctx, 0, 2, "same")).to.be.revertedWithCustomError(ctx.escrow, "AuditHashUsed");
@@ -189,12 +226,15 @@ describe("PESEscrowV3", function () {
       await expect(submit(ctx, 0, 2, "b")).to.be.revertedWithCustomError(ctx.escrow, "InsufficientFreeBalance");
     });
 
-    it("allows a rejected period to be resubmitted with a NEW audit hash", async function () {
+    it("never re-scores a period that failed the threshold (AUTO re-submission regression)", async function () {
       const ctx = await loadFixture(deployFixture);
       await autoAgreement(ctx);
       await submit(ctx, 0, 1, "low", 10);
-      await submit(ctx, 0, 1, "better", 95);
-      expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.Approved);
+      // A second score for the same period, even a passing one, must not turn it into a payment.
+      await expect(submit(ctx, 0, 1, "better", 95)).to.be.revertedWithCustomError(ctx.escrow, "InvalidState");
+      expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.BelowThreshold);
+      expect((await ctx.escrow.getAgreement(0)).committed).to.equal(0);
+      await expect(ctx.escrow.closeNoPay(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "InvalidState"); // already final
     });
   });
 
@@ -214,9 +254,9 @@ describe("PESEscrowV3", function () {
       const ctx = await loadFixture(deployFixture);
       await hybridAgreement(ctx);
       await submit(ctx, 0, 1, "a");
-      await expect(ctx.escrow.connect(ctx.stranger).approve(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "NotFinancialManager");
-      await expect(ctx.escrow.connect(ctx.oracle).approve(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "NotFinancialManager");
-      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1)).to.emit(ctx.escrow, "PeriodApproved").withArgs(0, 1, ctx.financialManager.address);
+      await expect(ctx.escrow.connect(ctx.stranger).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "NotFinancialManager");
+      await expect(ctx.escrow.connect(ctx.oracle).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "NotFinancialManager");
+      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.emit(ctx.escrow, "PeriodApproved").withArgs(0, 1, ctx.financialManager.address);
       expect((await ctx.escrow.getAgreement(0)).committed).to.equal(PERIOD_AMOUNT);
     });
 
@@ -225,7 +265,7 @@ describe("PESEscrowV3", function () {
       await hybridAgreement(ctx);
       await ctx.oracleManager.authorizeOracle(ctx.financialManager.address);
       await ctx.escrow.connect(ctx.financialManager).submitBatch(0, 1, hash("a"), 90, 1);
-      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "SameAccount");
+      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "SameAccount");
     });
 
     it("refuses approval after the deadline, and anyone can then expire it into review", async function () {
@@ -234,7 +274,7 @@ describe("PESEscrowV3", function () {
       await submit(ctx, 0, 1, "a");
       await expect(ctx.escrow.expire(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "DeadlineNotReached");
       await time.increase(APPROVAL_WINDOW + 1);
-      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "DeadlinePassed");
+      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "DeadlinePassed");
       await expect(ctx.escrow.connect(ctx.stranger).expire(0, 1)).to.emit(ctx.escrow, "PeriodExpired").withArgs(0, 1);
       expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.InReview);
     });
@@ -243,11 +283,38 @@ describe("PESEscrowV3", function () {
       const ctx = await loadFixture(deployFixture);
       await hybridAgreement(ctx);
       await submit(ctx, 0, 1, "a");
-      await expect(ctx.escrow.connect(ctx.stranger).reject(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "NotFinancialManager");
-      await ctx.escrow.connect(ctx.financialManager).reject(0, 1);
+      await expect(ctx.escrow.connect(ctx.stranger).reject(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "NotFinancialManager");
+      await ctx.escrow.connect(ctx.financialManager).reject(0, 1, await hashOf(ctx.escrow, 0, 1));
       expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.Rejected);
       await submit(ctx, 0, 1, "a-again");
       expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.PendingApproval);
+    });
+
+    it("re-scores an expired (in review) period back into the manager's queue", async function () {
+      const ctx = await loadFixture(deployFixture);
+      await hybridAgreement(ctx);
+      await submit(ctx, 0, 1, "a");
+      await time.increase(APPROVAL_WINDOW + 1);
+      await ctx.escrow.expire(0, 1);
+      await submit(ctx, 0, 1, "a-review");
+      expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.PendingApproval);
+    });
+
+    it("keeps a below-threshold score final in HYBRID too", async function () {
+      const ctx = await loadFixture(deployFixture);
+      await hybridAgreement(ctx);
+      await submit(ctx, 0, 1, "low", THRESHOLD - 1);
+      expect((await ctx.escrow.getPeriod(0, 1)).state).to.equal(State.BelowThreshold);
+      await expect(submit(ctx, 0, 1, "high", 99)).to.be.revertedWithCustomError(ctx.escrow, "InvalidState");
+    });
+
+    it("refuses to approve (commit funds) on a deactivated agreement", async function () {
+      const ctx = await loadFixture(deployFixture);
+      await hybridAgreement(ctx);
+      await submit(ctx, 0, 1, "a");
+      await ctx.escrow.deactivateAgreement(0);
+      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "AgreementInactive");
+      expect((await ctx.escrow.getAgreement(0)).committed).to.equal(0);
     });
   });
 
@@ -292,7 +359,7 @@ describe("PESEscrowV3", function () {
     it("keeps one agreement's funds out of reach of another agreement", async function () {
       const ctx = await loadFixture(deployFixture);
       await autoAgreement(ctx, PERIOD_AMOUNT); // agreement 0 holds one period
-      await ctx.escrow.createAgreement(ctx.stranger.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO); // agreement 1, unfunded
+      await ctx.escrow.createAgreement(ctx.stranger.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS); // agreement 1, unfunded
       await expect(submit(ctx, 1, 1, "x")).to.be.revertedWithCustomError(ctx.escrow, "InsufficientFreeBalance");
     });
   });
@@ -301,7 +368,7 @@ describe("PESEscrowV3", function () {
     async function mockProducerAgreement(ctx, cfg) {
       const Mock = await ethers.getContractFactory("MockProducer");
       const mock = await Mock.deploy();
-      await ctx.escrow.createAgreement(await mock.getAddress(), PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
+      await ctx.escrow.createAgreement(await mock.getAddress(), ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
       await ctx.escrow.connect(ctx.funder).deposit(0, { value: ethers.parseEther("3") });
       await mock.configure(cfg.accept, cfg.reenterRelease || false, cfg.reenterWithdraw || false, await ctx.escrow.getAddress(), 0, 1);
       await submit(ctx, 0, 1, "a");
@@ -349,6 +416,34 @@ describe("PESEscrowV3", function () {
     it("reverts withdrawPending when nothing is pending", async function () {
       const { escrow, stranger } = await loadFixture(deployFixture);
       await expect(escrow.connect(stranger).withdrawPending()).to.be.revertedWithCustomError(escrow, "NothingPending");
+      await expect(escrow.connect(stranger).withdrawPendingTo(stranger.address)).to.be.revertedWithCustomError(escrow, "NothingPending");
+    });
+
+    it("lets an owner that refuses HBAR pull its pending payout to another account of its choice", async function () {
+      const ctx = await loadFixture(deployFixture);
+      const mock = await mockProducerAgreement(ctx, { accept: false });
+      const escrowAddress = await ctx.escrow.getAddress();
+      await ctx.escrow.release(0, 1);
+      const liabilitiesBefore = await ctx.escrow.totalLiabilities();
+      // still refusing funds: withdrawPending can never succeed, the recovery path must
+      await expect(mock.pullPending(escrowAddress)).to.be.reverted;
+      await expect(mock.pullPendingTo(escrowAddress, ethers.ZeroAddress)).to.be.reverted; // ZeroAddress
+      const before = await ethers.provider.getBalance(ctx.stranger.address);
+      await expect(mock.pullPendingTo(escrowAddress, ctx.stranger.address))
+        .to.emit(ctx.escrow, "PendingWithdrawn").withArgs(await mock.getAddress(), ctx.stranger.address, PERIOD_AMOUNT);
+      expect((await ethers.provider.getBalance(ctx.stranger.address)) - before).to.equal(PERIOD_AMOUNT);
+      expect(await ctx.escrow.pendingWithdrawals(await mock.getAddress())).to.equal(0);
+      expect(await ctx.escrow.totalLiabilities()).to.equal(liabilitiesBefore - PERIOD_AMOUNT);
+    });
+
+    it("never lets anyone else, the admin included, move someone's pending payout", async function () {
+      const ctx = await loadFixture(deployFixture);
+      const mock = await mockProducerAgreement(ctx, { accept: false });
+      await ctx.escrow.release(0, 1);
+      await expect(ctx.escrow.connect(ctx.admin).withdrawPendingTo(ctx.admin.address)).to.be.revertedWithCustomError(ctx.escrow, "NothingPending");
+      await expect(ctx.escrow.connect(ctx.stranger).withdrawPendingTo(ctx.stranger.address)).to.be.revertedWithCustomError(ctx.escrow, "NothingPending");
+      await expect(ctx.escrow.withdrawExcess(1)).to.be.revertedWithCustomError(ctx.escrow, "ExceedsExcess");
+      expect(await ctx.escrow.pendingWithdrawals(await mock.getAddress())).to.equal(PERIOD_AMOUNT);
     });
   });
 
@@ -357,6 +452,7 @@ describe("PESEscrowV3", function () {
       const ctx = await loadFixture(deployFixture);
       await autoAgreement(ctx);
       const escrowAddress = await ctx.escrow.getAddress();
+      await expect(ctx.escrow.withdrawExcess(0)).to.be.revertedWithCustomError(ctx.escrow, "ZeroValue");
       await expect(ctx.escrow.withdrawExcess(1)).to.be.revertedWithCustomError(ctx.escrow, "ExceedsExcess");
       // simulate a forced transfer that adds a surplus the accounting does not know about
       const balance = await ethers.provider.getBalance(escrowAddress);
@@ -380,17 +476,20 @@ describe("PESEscrowV3", function () {
       expect((await ctx.escrow.getAgreement(0)).released).to.equal(PERIOD_AMOUNT);
     });
 
-    it("rejects a refund when the agreement has no funder yet", async function () {
+    it("rejects a zero refund and a refund before any deposit", async function () {
       const ctx = await loadFixture(deployFixture);
-      await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
-      await expect(ctx.escrow.refund(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "NoFunder");
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
+      await expect(ctx.escrow.refund(0, 0)).to.be.revertedWithCustomError(ctx.escrow, "ZeroValue");
+      await expect(ctx.escrow.refund(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "ExceedsFree");
     });
 
-    it("closes a rejected or in-review period without payment, but never an approved one", async function () {
+    it("closes a manager-rejected or in-review period without payment, but never an approved one", async function () {
       const ctx = await loadFixture(deployFixture);
-      await autoAgreement(ctx);
-      await submit(ctx, 0, 1, "low", 10); // Rejected
-      await submit(ctx, 0, 2, "ok"); // Approved
+      await hybridAgreement(ctx);
+      await submit(ctx, 0, 1, "low"); // PendingApproval
+      await ctx.escrow.connect(ctx.financialManager).reject(0, 1, await hashOf(ctx.escrow, 0, 1)); // Rejected by the manager
+      await submit(ctx, 0, 2, "ok");
+      await ctx.escrow.connect(ctx.financialManager).approve(0, 2, await hashOf(ctx.escrow, 0, 2)); // Approved
       await expect(ctx.escrow.connect(ctx.stranger).closeNoPay(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "NotAdmin");
       await expect(ctx.escrow.closeNoPay(0, 2)).to.be.revertedWithCustomError(ctx.escrow, "InvalidState");
       await expect(ctx.escrow.closeNoPay(0, 1)).to.emit(ctx.escrow, "ClosedNoPay").withArgs(0, 1);
@@ -408,10 +507,10 @@ describe("PESEscrowV3", function () {
       await ctx.escrow.pause();
       await expect(ctx.escrow.connect(ctx.funder).deposit(0, { value: 1 })).to.be.revertedWithCustomError(ctx.escrow, "ContractPaused");
       await expect(submit(ctx, 0, 2, "b")).to.be.revertedWithCustomError(ctx.escrow, "ContractPaused");
-      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "ContractPaused");
+      await expect(ctx.escrow.connect(ctx.financialManager).approve(0, 1, await hashOf(ctx.escrow, 0, 1))).to.be.revertedWithCustomError(ctx.escrow, "ContractPaused");
       await expect(ctx.escrow.release(0, 1)).to.be.revertedWithCustomError(ctx.escrow, "ContractPaused");
       await ctx.escrow.unpause();
-      await ctx.escrow.connect(ctx.financialManager).approve(0, 1);
+      await ctx.escrow.connect(ctx.financialManager).approve(0, 1, await hashOf(ctx.escrow, 0, 1));
     });
   });
 
@@ -424,8 +523,8 @@ describe("PESEscrowV3", function () {
       await expect(ctx.escrow.connect(ctx.stranger).acceptAdmin()).to.be.revertedWithCustomError(ctx.escrow, "NotPendingAdmin");
       expect(await ctx.escrow.admin()).to.equal(ctx.admin.address); // nothing changed yet
       await expect(ctx.escrow.connect(ctx.newAdmin).acceptAdmin()).to.emit(ctx.escrow, "AdminChanged").withArgs(ctx.admin.address, ctx.newAdmin.address);
-      await expect(ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO)).to.be.revertedWithCustomError(ctx.escrow, "NotAdmin");
-      await ctx.escrow.connect(ctx.newAdmin).createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO);
+      await expect(ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS)).to.be.revertedWithCustomError(ctx.escrow, "NotAdmin");
+      await ctx.escrow.connect(ctx.newAdmin).createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS);
     });
 
     it("lets only the admin change the financial manager and the approval window", async function () {
@@ -448,8 +547,8 @@ describe("PESEscrowV3", function () {
       const Mock = await ethers.getContractFactory("MockProducer");
       const refusing = await Mock.deploy(); // refuses funds: forces deferred payouts into the sequence
 
-      await ctx.escrow.createAgreement(ctx.producer.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO); // 0
-      await ctx.escrow.createAgreement(await refusing.getAddress(), PERIOD_AMOUNT, THRESHOLD, Mode.HYBRID); // 1
+      await ctx.escrow.createAgreement(ctx.producer.address, ctx.funder.address, PERIOD_AMOUNT, THRESHOLD, Mode.AUTO, PERIODS); // 0
+      await ctx.escrow.createAgreement(await refusing.getAddress(), ctx.stranger.address, PERIOD_AMOUNT, THRESHOLD, Mode.HYBRID, PERIODS); // 1
       await ctx.escrow.connect(ctx.funder).deposit(0, { value: PERIOD_AMOUNT * 4n });
       await ctx.escrow.connect(ctx.stranger).deposit(1, { value: PERIOD_AMOUNT * 3n });
 
@@ -470,9 +569,9 @@ describe("PESEscrowV3", function () {
 
       await check();
       await submit(ctx, 0, 1, "p0-1"); await check();
-      await submit(ctx, 0, 2, "p0-2", 20); await check(); // rejected
+      await submit(ctx, 0, 2, "p0-2", 20); await check(); // below threshold
       await submit(ctx, 1, 1, "p1-1"); await check(); // pending approval
-      await ctx.escrow.connect(ctx.financialManager).approve(1, 1); await check();
+      await ctx.escrow.connect(ctx.financialManager).approve(1, 1, await hashOf(ctx.escrow, 1, 1)); await check();
       await ctx.escrow.release(0, 1); await check();
       await ctx.escrow.release(1, 1); await check(); // deferred payout
       await submit(ctx, 0, 3, "p0-3"); await check();

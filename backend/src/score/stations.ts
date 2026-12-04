@@ -25,3 +25,27 @@ const BY_RAW_CODE = new Map(Object.entries(BULLETIN_STATIONS).flatMap(([bulletin
 export function bulletinStation(rawCode: string): string {
   return BY_RAW_CODE.get(rawCode) ?? rawCode
 }
+
+/**
+ * How a raw spreadsheet station cell was turned into its 12-character code. Some INEA sheets (2015,
+ * 2016, 2024, 2025) write the same code with a trailing space or with the water body appended
+ * ("00RJ04MC0010 - Rio Macaé"); those rows belong to the same station and must not be lost.
+ * Anything else is rejected, never guessed: a 13-character code such as "00RJ04OUO0020" may be a
+ * typo for a known station, but only the project owner can decide that.
+ */
+export type StationCodeResult =
+  | { ok: true; code: string; suffix: string | null; changed: boolean }
+  | { ok: false; reason: 'empty' | 'malformed' }
+
+// Every Unicode space INEA files carry (no-break, thin, narrow, ideographic, BOM) counts as a space
+const ODD_SPACES = /[   -​  　﻿]/g
+const RAW_STATION = /^([0-9A-Za-z]{12})(?:\s*-\s*(\S.*))?$/
+
+export function normalizeStationCode(raw: string): StationCodeResult {
+  const cleaned = String(raw ?? '').replace(ODD_SPACES, ' ').trim()
+  if (cleaned === '') return { ok: false, reason: 'empty' }
+  const m = RAW_STATION.exec(cleaned)
+  if (!m) return { ok: false, reason: 'malformed' }
+  const code = m[1].toUpperCase()
+  return { ok: true, code, suffix: m[2] ? m[2].trim() : null, changed: code !== raw }
+}

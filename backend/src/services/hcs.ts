@@ -1,15 +1,14 @@
 import {
   Client,
-  TopicCreateTransaction,
   TopicMessageSubmitTransaction,
   TopicId,
   PrivateKey,
   AccountId,
   Hbar,
-  Status,
 } from '@hashgraph/sdk'
 import { config } from 'dotenv'
 import { createHederaClient } from '../utils/hederaNetwork'
+import { operatorKeyFromEnv } from './operatorKey'
 
 config()
 
@@ -24,92 +23,62 @@ export interface AuditRecord {
   investorAddress?: string
 }
 
+// Fee ceiling of one audit message, the same as the pilot cycle's (1 HBAR = 100,000,000 tinybar).
+// A topic message cannot be simulated, so the ceiling is what bounds its cost.
+export const HCS_MESSAGE_MAX_FEE_TINYBAR = 100_000_000n
+
+/** HCS_TOPIC_ID as a topic id, or null when unset. A malformed value is refused, never ignored. */
+export function topicIdFromEnv(env: NodeJS.ProcessEnv = process.env): TopicId | null {
+  const raw = env.HCS_TOPIC_ID?.trim()
+  if (!raw) return null
+  if (!/^0\.0\.[0-9]+$/.test(raw)) throw new Error('HCS_TOPIC_ID must be a topic id like 0.0.N')
+  return TopicId.fromString(raw)
+}
+
 export class HederaConsensusService {
   private client: Client
-  private topicId: TopicId | null = null
+  private topicId: TopicId | null
   private operatorId: AccountId
   private operatorKey: PrivateKey
 
   constructor() {
-    this.operatorId = AccountId.fromString(process.env.HEDERA_ACCOUNT_ID!)    
-    const privateKeyString = process.env.HEDERA_PRIVATE_KEY!
-    if (privateKeyString.startsWith('0x')) {
-      this.operatorKey = PrivateKey.fromString(privateKeyString.slice(2))
-    } else {
-      this.operatorKey = PrivateKey.fromString(privateKeyString)
-    }
-    
+    this.operatorId = AccountId.fromString(process.env.HEDERA_ACCOUNT_ID!)
+    this.operatorKey = operatorKeyFromEnv()
+    this.topicId = topicIdFromEnv()
     this.client = createHederaClient()
     this.client.setOperator(this.operatorId, this.operatorKey)
-
-  }
-
-  async initialize(): Promise<void> {
-    try {
-      console.log('HCS service initialized successfully (topic will be created on first use)')
-    } catch (error) {
-      console.error('Failed to initialize HCS:', error)
-      throw error
-    }
   }
 
   async publishAuditRecord(record: AuditRecord): Promise<string> {
+    // The audit topic is created once by the deploy tooling; publishing never creates (and pays for) a new one.
     if (!this.topicId) {
-      try {
-        const createTopicTx = new TopicCreateTransaction()
-          .setTopicMemo('WATA Audit Records')
-          .setMaxTransactionFee(new Hbar(5))
-
-        const createTopicResponse = await createTopicTx.execute(this.client)
-        const createTopicReceipt = await createTopicResponse.getReceipt(this.client)
-        
-        this.topicId = createTopicReceipt.topicId!
-        console.log(`HCS Topic created: ${this.topicId}`)
-        
-        process.env.HCS_TOPIC_ID = this.topicId.toString()
-      } catch (error) {
-        console.error('Failed to create HCS topic:', error)
-        throw error
-      }
+      throw new Error('HCS_TOPIC_ID is not set: create the audit topic with the deploy tooling and configure it')
     }
 
-    try {
-      const message = JSON.stringify({
-        type: 'audit_record',
-        data: record,
-        timestamp: new Date().toISOString(),
-        version: '1.0'
-      })
+    const message = JSON.stringify({
+      type: 'audit_record',
+      data: record,
+      timestamp: new Date().toISOString(),
+      version: '1.0'
+    })
 
-      const submitTx = new TopicMessageSubmitTransaction()
-        .setTopicId(this.topicId)
-        .setMessage(message)
-        .setMaxTransactionFee(new Hbar(2))
+    const submitResponse = await new TopicMessageSubmitTransaction()
+      .setTopicId(this.topicId)
+      .setMessage(message)
+      .setMaxTransactionFee(Hbar.fromTinybars(HCS_MESSAGE_MAX_FEE_TINYBAR.toString()))
+      .execute(this.client)
+    // The receipt throws on any status other than SUCCESS
+    await submitResponse.getReceipt(this.client)
 
-      const submitResponse = await submitTx.execute(this.client)
-      const submitReceipt = await submitResponse.getReceipt(this.client)
-      
-      const transactionId = submitResponse.transactionId.toString()
-      console.log(`Audit record published to HCS: ${transactionId}`)
-      
-      return transactionId
-    } catch (error) {
-      console.error('Failed to publish audit record to HCS:', error)
-      throw error
-    }
-  }
-
-  async getTopicId(): Promise<string | null> {
-    return this.topicId?.toString() || null
-  }
-
-  async getHederaExplorerUrl(transactionId: string): Promise<string> {
-    return `https://hashscan.io/testnet/transaction/${transactionId}`
-  }
-
-  async shutdown(): Promise<void> {
-    this.client.close()
+    const transactionId = submitResponse.transactionId.toString()
+    console.log(`Audit record published to HCS: ${transactionId}`)
+    return transactionId
   }
 }
 
-export const hcsService = new HederaConsensusService()
+// Built on first use, not on import: importing this module reads no environment and opens no client.
+let instance: HederaConsensusService | null = null
+export function getHcsService(): HederaConsensusService {
+  instance ??= new HederaConsensusService()
+  return instance
+}

@@ -1,0 +1,43 @@
+{
+  "what": "Solo rehearsal of the v3.2 redeploy, the OracleManager ownership transfer, the closing of a copy of the previous escrow and the full cycle",
+  "date": "2026-11-20",
+  "solo": "Solo CLI 0.95.0, one-shot single deploy (consensus node and mirror versions not recorded by the run)",
+  "chainId": 298,
+  "commit": "contracts of branch feat/contracts-v3-2 before its commit; creation bytecode pinned by sha256 in backend/src/scripts/lib/testnetDeploy.ts",
+  "pinnedBytecodeSha256": {
+    "PESEscrowV3": "f8756246cf0ad287d992b224ed53fe12a24650b8a963a2587d832844e64ae951",
+    "OracleManager": "44226e7d942111b5de6f7910ef9e04d94e7d67ee977371ef4ce48af3217ca385",
+    "CoorReMandateGate": "ff00263c3e799a6d1b871703560f3d0c29785c939e667713ad35a7eaae3e740c",
+    "PESEscrowV3Previous": "14906b31073e4404147d0a918c95f85e2d63ec3f1d15d8071cb8cb1c0c352c51"
+  },
+  "managerChangeDelaySeconds": 20,
+  "steps": {
+    "deploy": "OracleManager, escrow v3.2 (2-of-3 admin key) and CoorRe gate created from the pinned bytecode; the creation bytecode read back from the Mirror Node matched the pin each time",
+    "oracleOwnership": "operator authorized the oracle, proposed the admin account as owner, the admin account (2 of 3 keys) accepted; owner and pending owner read back from the ledger",
+    "wiring": "setFinancialManager(gate) while the escrow had no agreement, registerMandate for one human delegate",
+    "cycle": "deposit; period 1 scored, approved through the gate, released; zero audit hash refused; period 2 below threshold, reopened through the gate, scored again, approved, released; period 3 rejected through the gate and closed without payment; refund of the free balance; pause refuses a score; manager change refused before the delay and applied after it. Producer received exactly 2 periods, funder got the free balance back, the escrow ended with balance 0 and liabilities 0",
+    "previousEscrowClosing": "a copy of the 2026-10-26 escrow (recompiled from commit 1462dfeb, sha256 equal to the one deployed) with one HYBRID agreement funded 600000000 tinybar: pause, deactivateAgreement, refund of the whole free balance; balance and liabilities went 600000000 -> 0; a second run found nothing left to do"
+  },
+  "notes": [
+    "Solo fees are not testnet fees: only the gas used is taken from this record",
+    "Solo writes no record file while idle and the Mirror Node simulates at its latest one: the delay step sent a 1 tinybar transfer between rehearsal accounts to move it",
+    "withdrawExcess was not exercised (the copy had no excess); its gas is taken as that of a refund"
+  ],
+  "gasUsed": {
+    "oracleManagerCreate": 501172,
+    "escrowCreate": 2174229,
+    "gateCreate": 1750034,
+    "authorizeOracle": 92125,
+    "proposeOwner": 47399,
+    "acceptOwnership": 28115,
+    "setFinancialManager": 37512,
+    "registerMandate": 106761,
+    "createAgreement": 162984,
+    "deposit": 76854,
+    "pause": 46957,
+    "deactivateAgreement": 32144,
+    "refund": 71070,
+    "withdrawExcess": 71070
+  },
+  "cycleResult": "all checks passed"
+}

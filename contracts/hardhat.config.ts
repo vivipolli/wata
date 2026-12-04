@@ -13,6 +13,15 @@ const config: HardhatUserConfig = {
         runs: 200
       },
       viaIR: true
+    },
+    // CoorReMandateGate is compiled for the paris EVM, like the gate the first v3.1 deployment verified on Sourcify
+    // (testnet 0.0.11181592). v3.2 changes its source (reopen, audit hash on approve and reject), so its bytecode is new
+    // and is pinned in backend/src/scripts/lib/testnetDeploy.ts and in test/CoorReMandateGate.test.js.
+    overrides: {
+      "contracts/CoorReMandateGate.sol": {
+        version: "0.8.28",
+        settings: { optimizer: { enabled: true, runs: 200 }, viaIR: true, evmVersion: "paris" }
+      }
     }
   },
   networks: {

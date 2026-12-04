@@ -8,10 +8,11 @@ export const handleValidationErrors = (req: Request, res: Response, next: NextFu
   const errors = validationResult(req)
   
   if (!errors.isEmpty()) {
+    // The submitted value is never echoed: these routes carry passwords, and an answer that repeats
+    // them ends up in proxy logs, browser tools and error trackers (OWASP ASVS 7.1.1).
     const errorMessages = errors.array().map(error => ({
       field: error.type === 'field' ? error.path : 'unknown',
-      message: error.msg,
-      value: error.type === 'field' ? error.value : undefined
+      message: error.msg
     }))
 
     res.status(400).json({
@@ -40,8 +41,8 @@ export const validateUserRegistration: ValidationChain[] = [
     .trim()
     .isLength({ min: 2, max: 100 })
     .withMessage('Name must be between 2 and 100 characters')
-    .matches(/^[a-zA-Z\s]+$/)
-    .withMessage('Name can only contain letters and spaces'),
+    .matches(/^[\p{L}\p{M}' -]+$/u)
+    .withMessage('Name can only contain letters, spaces, apostrophes and hyphens'),
 
   body('password')
     .isLength({ min: 8, max: 128 })
@@ -53,10 +54,10 @@ export const validateUserRegistration: ValidationChain[] = [
     .isIn(['PRODUCER', 'INVESTOR'])
     .withMessage('Role must be one of: PRODUCER, INVESTOR'),
 
+  // The wallet address is linked after sign-in, with a signed challenge; never at registration.
   body('address')
-    .optional()
-    .matches(/^0\.0\.\d+$/)
-    .withMessage('Address must be a valid Hedera address format (0.0.123456)')
+    .not().exists()
+    .withMessage('The wallet address is linked after sign-in through the wallet link flow')
 ]
 
 /**
@@ -107,13 +108,8 @@ export const validateUserProfileUpdate: ValidationChain[] = [
     .trim()
     .isLength({ min: 2, max: 100 })
     .withMessage('Name must be between 2 and 100 characters')
-    .matches(/^[a-zA-Z\s]+$/)
-    .withMessage('Name can only contain letters and spaces'),
-
-  body('address')
-    .optional()
-    .matches(/^0\.0\.\d+$/)
-    .withMessage('Address must be a valid Hedera address format (0.0.123456)')
+    .matches(/^[\p{L}\p{M}' -]+$/u)
+    .withMessage('Name can only contain letters, spaces, apostrophes and hyphens')
 ]
 
 /**
@@ -128,10 +124,24 @@ export const sanitizeInput = (req: Request, res: Response, next: NextFunction): 
       .trim()
   }
 
+  // These fields are text or absent. An array or object would crash the string handling below (a 500 for a
+  // client mistake), and an array would pass express-validator, which checks each element of an array.
+  const body = req.body ?? {}
+  const notText = (['email', 'name', 'address'] as const)
+    .filter(field => body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string')
+  if (notText.length > 0) {
+    res.status(400).json({
+      success: false,
+      error: 'Validation failed',
+      details: notText.map(field => ({ field, message: `${field} must be text` }))
+    })
+    return
+  }
+
   // Sanitize string fields
-  if (req.body.email) req.body.email = sanitizeString(req.body.email)
-  if (req.body.name) req.body.name = sanitizeString(req.body.name)
-  if (req.body.address) req.body.address = sanitizeString(req.body.address)
+  if (body.email) body.email = sanitizeString(body.email)
+  if (body.name) body.name = sanitizeString(body.name)
+  if (body.address) body.address = sanitizeString(body.address)
 
   next()
 }
