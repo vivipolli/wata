@@ -14,7 +14,7 @@
 <p align="center">
   <a href="https://catitodev.github.io/wata-demosite/"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://catitodev.github.io/wata-demosite/app/"><b>Try the demo app</b></a> &nbsp;·&nbsp;
-  <a href="https://catitodev.github.io/wata-demosite/#filme"><b>Watch the film</b></a> &nbsp;·&nbsp;
+  <a href="#the-film"><b>Watch the film</b></a> &nbsp;·&nbsp;
   <a href="#live-on-hedera-testnet"><b>Contracts on HashScan</b></a>
 </p>
 
@@ -37,10 +37,16 @@ W.A.T.A. was awarded **5th place in the DLT for Operations track of the Hedera A
 ## The film
 
 <p align="center">
-  <a href="https://catitodev.github.io/wata-demosite/#filme"><img src="docs/readme/film-poster.jpg" width="100%" alt="Watch the W.A.T.A. film, 56 seconds"></a>
+  <a href="https://github.com/user-attachments/assets/bce6b7b5-d7b0-4017-a23b-e4e1593c499f"><img src="docs/readme/film-poster.jpg" width="100%" alt="Watch the W.A.T.A. film, 56 seconds"></a>
 </p>
 
 <p align="center"><sub>From a river with no proof to a payment with a public record, in under a minute. The app screens show illustrative data.</sub></p>
+
+<p align="center">
+  <a href="https://catitodev.github.io/wata-demosite/app/"><img src="docs/readme/button-demo.svg" height="44" alt="Try the demo app"></a>
+  &nbsp;
+  <a href="https://catitodev.github.io/wata-demosite/"><img src="docs/readme/button-website.svg" height="44" alt="Visit the website"></a>
+</p>
 
 ## How it works
 
@@ -83,9 +89,18 @@ Administration uses a 2-of-3 threshold key. The full deployment record, with eve
 
 > Everything here runs on the Hedera **testnet**. No real money moves.
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hedera-logo-white.svg">
+    <img src="docs/readme/hedera-logo-black.svg" height="28" alt="Hedera">
+  </picture>
+  <br>
+  <sub>Built on Hedera. W.A.T.A. is not affiliated with, sponsored by, or endorsed by Hedera Hashgraph, LLC.</sub>
+</p>
+
 ## Try it
 
-- **[Website](https://catitodev.github.io/wata-demosite/)**: the project in a few minutes, with the film.
+- **[Website](https://catitodev.github.io/wata-demosite/)**: the project in a few minutes.
 - **[Demo app](https://catitodev.github.io/wata-demosite/app/)**: the real interface for producers, funders and managers, running in your browser with illustrative data and a simulated wallet. Nothing is sent anywhere.
 - **[Hackathon pitch](https://youtu.be/GiOs8k2sy3E)**: the original submission video.
 
@@ -125,6 +140,12 @@ cd .. && node tools/guards/check.mjs
 ```
 
 Configuration comes from environment variables (see `backend/.env.example`). Secrets are never committed. The backend listens on `127.0.0.1` unless `HOST` is set, and `start` applies the Prisma migrations to the database given by `DATABASE_URL`.
+
+## Incubation
+
+W.A.T.A. is part of The Hashgraph Incubation Program, which supports winners of the Hedera Africa Hackathon through incubation to seed-readiness, from October 2026 to January 2027. The program is run by Dar Blockchain with The Hashgraph Association, Wiki Startup and UGFS North Africa.
+
+<sub>Source: <a href="https://www.hashgraph.swiss/news-all/dar-blockchain-and-the-hashgraph-association-launch-web3-incubation-program">Dar Blockchain and The Hashgraph Association Launch Web3 Incubation Program</a>, The Hashgraph Association, 21 October 2026.</sub>
 
 ## Team
 
