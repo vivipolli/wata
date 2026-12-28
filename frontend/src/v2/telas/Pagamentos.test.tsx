@@ -28,10 +28,10 @@ describe('Pagamentos', () => {
   it('shows totals, history and oracle activity, with manager actions', async () => {
     montar();
     expect(await screen.findAllByRole('link', { name: '#5' })).toHaveLength(2);
-    expect(screen.getByText('2,5', { selector: 'dd *' })).toBeInTheDocument();
+    expect(await screen.findByText('2,5', { selector: 'dd *' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Emitir certificado' })).toHaveAttribute('href', '/v2/emitir/32');
     expect(screen.getByRole('button', { name: 'Reprocessar' })).toBeInTheDocument();
-    expect(screen.getByText('score_period_submitted')).toBeInTheDocument();
+    expect(await screen.findByText('score_period_submitted')).toBeInTheDocument();
     post.mockResolvedValueOnce(ok([]));
     fireEvent.click(screen.getByRole('button', { name: 'Conciliar agora' }));
     expect(await screen.findByText('Nenhum pagamento aguardando conciliação.')).toBeInTheDocument();
@@ -51,6 +51,8 @@ describe('Pagamentos', () => {
   it('gives a funder the lists without any action', async () => {
     auth.user = { role: 'INVESTOR' };
     montar();
+    // Both lists on screen first: an action missing only because its row has not loaded would prove nothing
+    expect(await screen.findAllByRole('link', { name: '#5' })).toHaveLength(2);
     expect(await screen.findByText('score_period_submitted')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Conciliar agora' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Reprocessar' })).toBeNull();
@@ -62,6 +64,6 @@ describe('Pagamentos', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     montar();
     expect(await screen.findByText('Não deu para ler o histórico')).toBeInTheDocument();
-    expect(screen.getByText('score_period_submitted')).toBeInTheDocument();
+    expect(await screen.findByText('score_period_submitted')).toBeInTheDocument();
   });
 });

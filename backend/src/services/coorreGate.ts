@@ -39,6 +39,23 @@ export interface AnchoredDecision {
   executedOnEscrow: boolean
 }
 
+export interface ReopenedPeriod {
+  mandateId: string
+  agreementId: string
+  periodId: string
+  auditHash: string
+  reasonHash: string
+  delegate: string
+  evidenceHash: string
+  executedOnEscrow: boolean
+}
+
+export type ReopenLookup =
+  | { status: 'not_found' }
+  | { status: 'failed'; result: string }
+  | { status: 'reopened'; reopening: ReopenedPeriod }
+  | { status: 'no_decision'; result: string }
+
 export type DecisionLookup =
   | { status: 'not_found' }
   | { status: 'failed'; result: string }
@@ -121,14 +138,53 @@ export class CoorReGateClient {
 
   /** Outcome of a decide transaction as recorded by the Mirror Node, by its EVM transaction hash. */
   async lookupDecision(transactionHash: string): Promise<DecisionLookup> {
+    const found = await this.lookupEvent(transactionHash, 'DecisionAnchored')
+    if (found.status !== 'event') return found
+    const e = found.args
+    return {
+      status: 'anchored',
+      decision: {
+        mandateId: String(e.mandateId).slice(2).toLowerCase(),
+        agreementId: e.agreementId.toString(),
+        periodId: e.periodId.toString(),
+        auditHash: String(e.auditHash).slice(2).toLowerCase(),
+        verdict: Number(e.verdict),
+        delegate: String(e.delegate).toLowerCase(),
+        evidenceHash: String(e.evidenceHash).slice(2).toLowerCase(),
+        executedOnEscrow: Boolean(e.executedOnEscrow)
+      }
+    }
+  }
+
+  /** Outcome of a gate.reopen transaction: the ReopenDecided event this gate emitted, by the EVM transaction hash. */
+  async lookupReopen(transactionHash: string): Promise<ReopenLookup> {
+    const found = await this.lookupEvent(transactionHash, 'ReopenDecided')
+    if (found.status !== 'event') return found
+    const e = found.args
+    return {
+      status: 'reopened',
+      reopening: {
+        mandateId: String(e.mandateId).slice(2).toLowerCase(),
+        agreementId: e.agreementId.toString(),
+        periodId: e.periodId.toString(),
+        auditHash: String(e.auditHash).slice(2).toLowerCase(),
+        reasonHash: String(e.reasonHash).slice(2).toLowerCase(),
+        delegate: String(e.delegate).toLowerCase(),
+        evidenceHash: String(e.evidenceHash).slice(2).toLowerCase(),
+        executedOnEscrow: Boolean(e.executedOnEscrow)
+      }
+    }
+  }
+
+  private async lookupEvent(transactionHash: string, eventName: 'DecisionAnchored' | 'ReopenDecided') {
     if (!TX_HASH.test(transactionHash)) throw new Error('transactionHash must be a 0x 32-byte hash')
     const response = await this.request(`/api/v1/contracts/results/${transactionHash}`)
-    if (response.status === 404) return { status: 'not_found' }
+    if (response.status === 404) return { status: 'not_found' as const }
     if (response.status === 429) throw new MirrorReadError('RATE_LIMITED', 'Mirror Node rate limit reached')
     if (!response.ok) throw new MirrorReadError('UNAVAILABLE', `Mirror Node answered HTTP ${response.status}`)
     const body: any = await response.json().catch(error => { logError('coorreGate.mirrorBody', error); return null })
     if (!body || typeof body.result !== 'string') throw new MirrorReadError('BAD_RESPONSE', 'Mirror Node returned no contract result')
-    if (body.result !== 'SUCCESS') return { status: 'failed', result: body.result }
+    if (body.result !== 'SUCCESS') return { status: 'failed' as const, result: body.result as string }
     for (const log of Array.isArray(body.logs) ? body.logs : []) {
       // Only events emitted by this gate count; a log from any other contract is ignored.
       if (String(log?.address).toLowerCase() !== this.address) continue
@@ -138,22 +194,9 @@ export class CoorReGateClient {
       } catch {
         continue
       }
-      if (parsed?.name !== 'DecisionAnchored') continue
-      return {
-        status: 'anchored',
-        decision: {
-          mandateId: String(parsed.args.mandateId).slice(2).toLowerCase(),
-          agreementId: parsed.args.agreementId.toString(),
-          periodId: parsed.args.periodId.toString(),
-          auditHash: String(parsed.args.auditHash).slice(2).toLowerCase(),
-          verdict: Number(parsed.args.verdict),
-          delegate: String(parsed.args.delegate).toLowerCase(),
-          evidenceHash: String(parsed.args.evidenceHash).slice(2).toLowerCase(),
-          executedOnEscrow: Boolean(parsed.args.executedOnEscrow)
-        }
-      }
+      if (parsed?.name === eventName) return { status: 'event' as const, args: parsed.args }
     }
-    return { status: 'no_decision', result: body.result }
+    return { status: 'no_decision' as const, result: body.result as string }
   }
 }
 

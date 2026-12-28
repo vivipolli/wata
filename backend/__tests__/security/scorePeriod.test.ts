@@ -170,6 +170,69 @@ describe('ScorePeriodOracle.scorePeriod', () => {
   })
 })
 
+describe('ScorePeriodOracle.scorePeriod for a period the manager reopened', () => {
+  const REOPENED = { state: 'Reopened', auditHash: 'aa'.repeat(32), score: 40, scoreVersion: 1, approvalDeadline: 0 }
+  const OLD_BATCH = { id: 4, period_id: 7, period_start: FROM, period_end: TO }
+  beforeEach(() => {
+    escrow.getPeriod.mockResolvedValue(REOPENED)
+    db.getBatchOfPeriod = jest.fn(async () => OLD_BATCH)
+  })
+
+  it('submits the new score to the same on-chain period id, not to the id of the new batch', async () => {
+    const out: any = await oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)
+    expect(out.status).toBe('submitted')
+    expect(out.periodId).toBe(7)
+    expect(escrow.submitBatch).toHaveBeenCalledWith(expect.objectContaining({ agreementId: 0, periodId: 7 }), expect.any(Function))
+    expect(db.reserveScoreBatch).toHaveBeenCalledWith(expect.objectContaining({ reopenPeriodId: 7 }))
+    expect(db.updateBatchStatus).toHaveBeenCalledWith(21, 'submitted', expect.any(Date), 7)
+  })
+
+  it('refuses when the period is not Reopened on-chain, before reserving anything', async () => {
+    escrow.getPeriod.mockResolvedValue({ ...REOPENED, state: 'BelowThreshold' })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)).rejects.toMatchObject({ code: 'NOT_REOPENED' })
+    expect(db.reserveScoreBatch).not.toHaveBeenCalled()
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+  })
+
+  it('refuses dates other than those of the period being reopened', async () => {
+    db.getBatchOfPeriod.mockResolvedValue({ ...OLD_BATCH, period_end: new Date('2024-06-30T00:00:00Z') })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)).rejects.toMatchObject({ code: 'PERIOD_MISMATCH' })
+    expect(db.reserveScoreBatch).not.toHaveBeenCalled()
+  })
+
+  it('refuses a period id that has no batch of this agreement', async () => {
+    db.getBatchOfPeriod.mockResolvedValue(null)
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)).rejects.toMatchObject({ code: 'PERIOD_MISMATCH' })
+  })
+
+  it('says nothing changed when the measurements give the audit hash already on-chain', async () => {
+    db.reserveScoreBatch.mockResolvedValue({ unchanged: 4 })
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)).rejects.toMatchObject({ code: 'NO_CHANGE' })
+    expect(escrow.submitBatch).not.toHaveBeenCalled()
+  })
+
+  it('stops with LEDGER and reserves nothing when the period cannot be read', async () => {
+    escrow.getPeriod.mockRejectedValue(new Error('mirror down'))
+    await expect(oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)).rejects.toMatchObject({ code: 'LEDGER' })
+    expect(db.reserveScoreBatch).not.toHaveBeenCalled()
+  })
+
+  it('a resumed new batch is sent again when the period still holds the old score', async () => {
+    db.reserveScoreBatch.mockResolvedValue({ batchId: 22, resumed: true })
+    const out: any = await oracle.scorePeriod(1, FROM, TO, logFailure, Date.now, 7)
+    expect(out.status).toBe('submitted')
+    expect(out.reconciled).toBe(false)
+    expect(escrow.submitBatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('without a reopening the id of the batch is still the period id', async () => {
+    escrow.getPeriod.mockResolvedValue({ state: 'None', auditHash: '00'.repeat(32), score: 0, scoreVersion: 0, approvalDeadline: 0 })
+    const out: any = await oracle.scorePeriod(1, FROM, TO, logFailure)
+    expect(out.periodId).toBe(21)
+    expect(db.reserveScoreBatch).toHaveBeenCalledWith(expect.not.objectContaining({ reopenPeriodId: expect.anything() }))
+  })
+})
+
 describe('ScorePeriodOracle.scorePeriod after a lost outcome', () => {
   const NOW = 1_800_000_000_000
   const preparedLog = (id: string) => ({ details: JSON.stringify({ transactionId: id }) })

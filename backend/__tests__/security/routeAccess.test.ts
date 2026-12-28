@@ -103,6 +103,7 @@ const MANAGER_ONLY = [
   'post /api/payments/process/1',
   'post /api/payments/reconcile',
   'post /api/decisions/call/1/1',
+  'post /api/decisions/reopen/1/1',
   'post /api/decisions/confirm',
   'post /api/certificates/payment/1/prepare',
   'post /api/certificates/1/confirm',

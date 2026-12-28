@@ -6,7 +6,7 @@
 import { createConfig, createConnector, type Config } from 'wagmi';
 import { custom, decodeFunctionData, fromHex, numberToHex, parseAbi, type EIP1193RequestFn } from 'viem';
 import { APP_CHAIN } from '../../config/rede';
-import { ABI_DECIDE, CODIGO_VEREDITO } from '../dados/gestor';
+import { ABI_DECIDE, ABI_REOPEN, CODIGO_VEREDITO } from '../dados/gestor';
 import { anunciar, nuncaResponde, type AcaoDemo } from './acoes';
 
 // Relay price of 122 tinybar per gas (Mirror Node, 2026-11-03), in weibar (1 tinybar = 10^10 weibar)
@@ -32,8 +32,13 @@ export function acaoDaTransacao(tx: { data?: string; value?: string }): AcaoDemo
       const d = decodeFunctionData({ abi: ABI_DECIDE, data });
       return { tipo: d.args[4] === CODIGO_VEREDITO.approve ? 'decisaoAprovar' : 'decisaoRejeitar' };
     } catch (naoDecisao) {
-      console.error('Demo wallet: transaction of an unknown contract', naoEscrow, naoDecisao);
-      return { tipo: 'carteira' };
+      try {
+        decodeFunctionData({ abi: ABI_REOPEN, data });
+        return { tipo: 'reabertura' };
+      } catch (naoReabertura) {
+        console.error('Demo wallet: transaction of an unknown contract', naoEscrow, naoDecisao, naoReabertura);
+        return { tipo: 'carteira' };
+      }
     }
   }
 }

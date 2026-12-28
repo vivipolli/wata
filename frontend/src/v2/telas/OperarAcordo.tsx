@@ -8,7 +8,7 @@ import '../ds/i18n-gestao';
 import './telas.css';
 import './gestao.css';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Botao, Campo, Cartao, Esqueleto, EstadoVisual, Hash, Tabela, fmtNum, useT, type Chave } from '../ds';
 import { ErroV2 } from '../app/ErroV2';
 import { useDetalheAcordo, type PagamentoApi } from '../dados/detalhe';
@@ -27,7 +27,8 @@ const FALHA_VINCULO: Record<string, Chave> = {
 };
 const FALHA_NOTA: Record<string, Chave> = {
   INVALID_PERIOD: 'operar.nota.falha.INVALID_PERIOD', NOT_FOUND: 'operar.nota.falha.NOT_FOUND', NOT_READY: 'operar.nota.falha.NOT_READY',
-  OVERLAP: 'operar.nota.falha.OVERLAP', LEDGER: 'operar.nota.falha.LEDGER', INTERNAL: 'gestao.falha.interna', FORBIDDEN_ROLE: 'gestao.falha.papel',
+  OVERLAP: 'operar.nota.falha.OVERLAP', LEDGER: 'operar.nota.falha.LEDGER',
+  NOT_REOPENED: 'operar.nota.falha.NOT_REOPENED', PERIOD_MISMATCH: 'operar.nota.falha.PERIOD_MISMATCH', NO_CHANGE: 'operar.nota.falha.NO_CHANGE', INTERNAL: 'gestao.falha.interna', FORBIDDEN_ROLE: 'gestao.falha.papel',
 };
 export const FALHA_LIBERACAO: Record<string, Chave> = {
   BELOW_THRESHOLD: 'operar.lib.falha.BELOW_THRESHOLD', NOT_RELEASABLE: 'operar.lib.falha.NOT_RELEASABLE', NOT_FOUND: 'operar.lib.falha.NOT_FOUND',
@@ -40,7 +41,7 @@ export const FALHA_LIBERACAO: Record<string, Chave> = {
 };
 const CAMPOS_TERMO: Record<string, Chave> = {
   producer: 'acordos.produtor', funder: 'novoAcordo.financiador', periodAmount: 'comum.valorPeriodo', scoreThreshold: 'comum.limiar',
-  governanceMode: 'novoAcordo.modo', active: 'operar.vinculo.ativo',
+  governanceMode: 'novoAcordo.modo', active: 'operar.vinculo.ativo', periodCount: 'novoAcordo.periodosPermitidos',
 };
 
 // ------------------------------------------------------------------ on-chain link
@@ -132,7 +133,15 @@ function Relatorio({ r, medicoes }: { r: RelatorioNota; medicoes?: number }) {
 
 function Nota({ acordo, aoEnviar }: { acordo: AcordoApi; aoEnviar: () => void }) {
   const t = useT();
-  const [de, setDe] = useState(''); const [ate, setAte] = useState('');
+  // A reopened period is scored again over its own dates: the gestor panel links here with the period and its days
+  const [busca] = useSearchParams();
+  const dia = /^\d{4}-\d{2}-\d{2}$/;
+  const reabrirBruto = busca.get('reabrir');
+  const reabrir = reabrirBruto !== null && /^\d{1,15}$/.test(reabrirBruto) ? Number(reabrirBruto) : null;
+  const deLink = reabrir !== null && dia.test(busca.get('de') ?? '') ? busca.get('de') as string : '';
+  const ateLink = reabrir !== null && dia.test(busca.get('ate') ?? '') ? busca.get('ate') as string : '';
+  const datasFixas = deLink !== '' && ateLink !== '';
+  const [de, setDe] = useState(deLink); const [ate, setAte] = useState(ateLink);
   const [erro, setErro] = useState<string | null>(null);
   const [estado, setEstado] = useState<
     | { fase: 'editar' } | { fase: 'calculando' } | { fase: 'previa'; r: Extract<ResultadoNota, { status: 'preview' }>; de: string; ate: string }
@@ -162,7 +171,7 @@ function Nota({ acordo, aoEnviar }: { acordo: AcordoApi; aoEnviar: () => void })
     if (ocupado.current || estado.fase !== 'confirmar') return;
     ocupado.current = true; const { r, de: d, ate: a } = estado; setEstado({ fase: 'enviando', r, de: d, ate: a });
     try {
-      const res = await calcularNota(acordo.id, d, a, false);
+      const res = await calcularNota(acordo.id, d, a, false, reabrir ?? undefined);
       if (res.status === 'submitted') { setEstado({ fase: 'enviado', r: res }); aoEnviar(); }
       else if (res.status === 'no_score') setEstado({ fase: 'semNota', r: res.report });
     } catch (err) {
@@ -204,8 +213,9 @@ function Nota({ acordo, aoEnviar }: { acordo: AcordoApi; aoEnviar: () => void })
         <div className="pilha">
           <form className="form-grade" onSubmit={previa} noValidate aria-label={t('operar.nota.titulo')}>
             <p className="inteira pequeno secundario">{t('operar.nota.texto', { estacao: acordo.station_code ?? '' })}</p>
-            <Campo id="nota-de" className="campo-data" type="date" rotulo={t('operar.nota.de')} value={de} onChange={e => setDe(e.target.value)} erro={erro} />
-            <Campo id="nota-ate" className="campo-data" type="date" rotulo={t('operar.nota.ate')} value={ate} onChange={e => setAte(e.target.value)} />
+            {reabrir !== null && <div className="inteira"><AvisoInline tipo="info" titulo={t('operar.nota.reaberto', { periodo: reabrir })}>{t('operar.nota.reabertoTexto')}</AvisoInline></div>}
+            <Campo id="nota-de" className="campo-data" type="date" rotulo={t('operar.nota.de')} value={de} onChange={e => setDe(e.target.value)} erro={erro} disabled={datasFixas} />
+            <Campo id="nota-ate" className="campo-data" type="date" rotulo={t('operar.nota.ate')} value={ate} onChange={e => setAte(e.target.value)} disabled={datasFixas} />
             <div className="inteira form-acoes"><Botao type="submit" variante="secundario" ocupado={estado.fase === 'calculando'} disabled={estado.fase === 'calculando' || estado.fase === 'enviando'}>{t('operar.nota.previa')}</Botao>
               <span className="pequeno secundario">{t('operar.nota.previaSemCusto')}</span></div>
           </form>

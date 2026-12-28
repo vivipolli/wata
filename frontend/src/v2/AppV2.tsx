@@ -1,7 +1,6 @@
 /* Entry of the v2 app under /v2/*: the sign-in and sign-up screens, then the shell with the real
  * session and wallet. Screens are ported one at a time behind it; the current screens keep working
  * at their own routes. */
-import { PainelGestor } from './telas/PainelGestor';
 import './estilos/tokens.css';
 import './estilos/base.css';
 import './ds/ds.css';
@@ -25,6 +24,8 @@ import { Esqueleto } from './ds';
 
 // Manager operations and the account screen load on demand: they are a small share of visits and would
 // otherwise grow the app chunk past the bundle budget (scripts/check-bundle.mjs).
+// The manager panel (decisions and reopenings) loads on demand, so the main chunk stays under its budget
+const PainelGestor = lazy(() => import('./telas/PainelGestor').then(m => ({ default: m.PainelGestor })));
 const NovoAcordoTela = lazy(() => import('./telas/NovoAcordo').then(m => ({ default: m.NovoAcordoTela })));
 const OperarAcordo = lazy(() => import('./telas/OperarAcordo').then(m => ({ default: m.OperarAcordo })));
 const Medicoes = lazy(() => import('./telas/Medicoes').then(m => ({ default: m.Medicoes })));
@@ -60,7 +61,7 @@ function AreaLogada() {
               <Route path="financiador" element={<PainelFinanciador />} />
               <Route path="depositar" element={<Depositar />} />
               <Route path="certificado/:paymentId?" element={<TelaCertificado />} />
-              <Route path="gestor" element={<PainelGestor />} />
+              <Route path="gestor" element={<Sob><PainelGestor /></Sob>} />
               <Route path="novo-acordo" element={<Sob><NovoAcordoTela /></Sob>} />
               <Route path="operar/:id" element={<Sob><OperarAcordo /></Sob>} />
               <Route path="administrar/:id" element={<Sob><AdministrarAcordo /></Sob>} />

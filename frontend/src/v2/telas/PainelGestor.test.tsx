@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { chamadaValida, DELEGADO, ITEM } from '../dados/gestor.test';
+import { chamadaValida, chamadaReabertura, DELEGADO, ITEM, MOTIVO } from '../dados/gestor.test';
+import { usePrefs } from '../ds';
 
 let usuario: Record<string, unknown> = { role: 'MANAGER', address: DELEGADO, addressVerified: true };
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: usuario }) }));
@@ -19,8 +20,9 @@ const respostas = () => get.mockImplementation(async (url: string) => {
 });
 const falha = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(code), { response: { status: 409, data: { success: false, code, error: code, ...extra } } });
 
-function deps(over: Partial<Record<'preparar' | 'enviar' | 'confirmar' | 'esperar', unknown>> = {}) {
+function deps(over: Partial<Record<'preparar' | 'reabrir' | 'enviar' | 'confirmar' | 'esperar', unknown>> = {}) {
   return {
+    reabrir: vi.fn(async () => chamadaReabertura()),
     preparar: vi.fn(async () => chamadaValida('approve')),
     enviar: vi.fn(async () => ('0x' + 'cc'.repeat(32)) as `0x${string}`),
     confirmar: vi.fn(async () => ({ status: 'anchored', executedOnEscrow: true })),
@@ -146,5 +148,119 @@ describe('PainelGestor: periods waiting to be closed', () => {
     expect(screen.getByText('Prazo vencido sem decisão')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Encerrar o prazo' })).toHaveAttribute('href', '/v2/administrar/17');
     expect(screen.getByText('Nenhum período aguardando decisão')).toBeInTheDocument();
+  });
+});
+
+describe('PainelGestor: reopening a score below the threshold', () => {
+  const periodos = (extra: unknown[] = []) => get.mockImplementation(async (url: string) => {
+    if (url === '/agreements') return { data: { success: true, data: [{ id: 17, producer_name: 'Produtor A', station_code: '00RJ24MC0010', blockchain_id: 0, is_active: true, score_threshold: 70 }] } };
+    return { data: { success: true, data: { periods: [
+      { periodId: 3, state: 'BelowThreshold', score: 40, auditHash: 'a1'.repeat(32), approvalDeadline: null, reopenings: 0, batch: { id: 5, periodStart: '2024-01-01T00:00:00.000Z', periodEnd: '2024-12-31T23:59:59.000Z' } },
+      ...extra
+    ] } } };
+  });
+  const motivoCampo = () => screen.getByLabelText('Motivo da reabertura') as HTMLTextAreaElement;
+
+  beforeEach(() => {
+    vi.clearAllMocks(); usePrefs.getState().setIdioma('pt');
+    usuario = { role: 'MANAGER', address: DELEGADO, addressVerified: true };
+    carteira = { estado: 'conectada', endereco: DELEGADO };
+    periodos();
+  });
+
+  it('lists the period as reopenable, asks for the reason, shows the document and the reason before signing, and reopens it end to end', async () => {
+    const d = montar();
+    expect(await screen.findByText('Pode ser reaberto (1)')).toBeInTheDocument();
+    expect(screen.getByText('Acordo #0 · período 3')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir' }));
+    fireEvent.change(motivoCampo(), { target: { value: 'curto' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar reabertura' }));
+    expect(screen.getByText('Escreva o motivo com 10 a 2000 caracteres.')).toBeInTheDocument();
+    expect(d.reabrir).not.toHaveBeenCalled();
+    fireEvent.change(motivoCampo(), { target: { value: `  ${MOTIVO}  ` } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar reabertura' }));
+    const assinar = await screen.findByRole('button', { name: 'Assinar na carteira' });
+    const dialogo = screen.getByRole('dialog');
+    expect(d.reabrir).toHaveBeenCalledWith(17, 3, MOTIVO);
+    expect(within(dialogo).getByText('Reabrir', { selector: 'strong' })).toBeInTheDocument();
+    expect(within(dialogo).getByText(MOTIVO)).toBeInTheDocument();
+    expect(d.enviar).not.toHaveBeenCalled();
+    fireEvent.click(assinar);
+    expect(await screen.findByText('Reabertura ancorada e aplicada no contrato de garantia.')).toBeInTheDocument();
+    const c = await chamadaReabertura();
+    expect(d.enviar).toHaveBeenCalledWith({ to: c.to, data: c.data, account: DELEGADO });
+    expect(d.confirmar).toHaveBeenCalledWith(c.evidenceHash, '0x' + 'cc'.repeat(32));
+  });
+
+  it('never hands the wallet a reopening for a reason other than the one written', async () => {
+    const d = montar(deps({ reabrir: vi.fn(async () => chamadaReabertura(() => undefined, 'Um motivo diferente do que foi escrito.')) }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reabrir' }));
+    fireEvent.change(motivoCampo(), { target: { value: MOTIVO } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar reabertura' }));
+    expect(await screen.findByText('O motivo da transação preparada não é o que você escreveu. Nada foi enviado à carteira.')).toBeInTheDocument();
+    expect(d.enviar).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['SUBMITTER_CANNOT_REOPEN', 'A conta que enviou este score não pode reabri-lo.'],
+    ['REOPEN_LIMIT_REACHED', 'Este período já foi reaberto o máximo de vezes que o contrato permite.'],
+    ['PERIOD_NOT_BELOW_THRESHOLD', 'Este período já não está abaixo do limiar. Atualize a lista.'],
+    ['CONTRACT_PAUSED', 'O contrato está pausado: nada pode ser reaberto agora.'],
+    ['AGREEMENT_INACTIVE', 'O acordo está inativo no contrato.'],
+    ['VERDICT_NOT_ALLOWED', 'O mandato não permite esta decisão.']
+  ])('explains %s from the preparation without touching the wallet', async (codigo, texto) => {
+    const d = montar(deps({ reabrir: vi.fn(async () => { throw falha(codigo); }) }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reabrir' }));
+    fireEvent.change(motivoCampo(), { target: { value: MOTIVO } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar reabertura' }));
+    expect(await screen.findByText(texto)).toBeInTheDocument();
+    expect(d.enviar).not.toHaveBeenCalled();
+  });
+
+  it('never writes the reason in the browser console, even when the preparation fails in an unexpected way', async () => {
+    const registro: string[] = [];
+    const espia = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { registro.push(a.map(x => { try { return typeof x === 'string' ? x : JSON.stringify(x, Object.getOwnPropertyNames(x as object)); } catch { return String(x); } }).join(' ')); });
+    // An HTTP error object carries the request body, which holds the reason
+    const erro = Object.assign(new Error('Request failed with status code 500'), { config: { data: JSON.stringify({ reason: MOTIVO }) }, response: { status: 500, data: { code: 'INTERNAL' } } });
+    montar(deps({ reabrir: vi.fn(async () => { throw erro; }) }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reabrir' }));
+    fireEvent.change(motivoCampo(), { target: { value: MOTIVO } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar reabertura' }));
+    await screen.findByText('Erro inesperado no servidor. Nada foi alterado.');
+    expect(registro.length).toBeGreaterThan(0);
+    expect(registro.join('\n')).not.toContain('laboratório');
+    espia.mockRestore();
+  });
+
+  it('does not offer a period already reopened as many times as the contract allows', async () => {
+    periodos([{ periodId: 6, state: 'BelowThreshold', score: 41, auditHash: 'b2'.repeat(32), approvalDeadline: null, reopenings: 2 }]);
+    montar();
+    expect(await screen.findByText('Pode ser reaberto (1)')).toBeInTheDocument();
+    expect(screen.queryByText('Acordo #0 · período 6')).toBeNull();
+  });
+
+  it('follows a reopened period to its new score, with the same dates ready in the score form', async () => {
+    periodos([{ periodId: 4, state: 'Reopened', score: 38, auditHash: 'c3'.repeat(32), approvalDeadline: null, reopenings: 1, batch: { id: 6, periodStart: '2023-01-01T00:00:00.000Z', periodEnd: '2023-12-31T23:59:59.000Z' } }]);
+    render(<MemoryRouter><PainelGestorCom deps={deps()} agora={() => AGORA} /></MemoryRouter>);
+    expect(await screen.findByText('Aguardando novo score (1)')).toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'Calcular o novo score' });
+    expect(link).toHaveAttribute('href', '/v2/operar/17?reabrir=4&de=2023-01-01&ate=2023-12-31');
+    expect(screen.getByText('Reaberto 1 de 2 vezes.')).toBeInTheDocument();
+  });
+
+  it('blocks reopening without a verified wallet, like the other decisions', async () => {
+    usuario = { role: 'MANAGER', address: null, addressVerified: false };
+    montar();
+    expect(await screen.findByText('Acordo #0 · período 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reabrir' })).toBeDisabled();
+  });
+
+  it('says the same in English', async () => {
+    usePrefs.getState().setIdioma('en');
+    montar();
+    expect(await screen.findByText('Can be reopened (1)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+    expect(screen.getByLabelText('Reason for reopening')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Prepare reopening' })).toBeInTheDocument();
   });
 });

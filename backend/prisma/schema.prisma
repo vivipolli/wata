@@ -252,6 +252,9 @@ model decision_documents {
   status              String    @default("prepared")
   transaction_hash    String?
   executed_on_escrow  Boolean?
+  // Reopening only (verdict 'reopen'): the manager's written reason and its SHA-256, the value the gate anchors
+  reason_text         String?
+  reason_hash         String?
   created_by          Int
   created_at          DateTime  @default(now())
   anchored_at         DateTime?

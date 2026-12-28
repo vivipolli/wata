@@ -25,7 +25,7 @@ describe('Saque', () => {
     render(<SaqueCom deps={d as never} aoTerminar={fim} />);
     fireEvent.click(screen.getByRole('button', { name: 'Sacar para a minha carteira' }));
     const dialogo = await screen.findByRole('dialog');
-    expect(within(dialogo).getByText('2,5 HBAR')).toBeInTheDocument();
+    expect(await within(dialogo).findByText('2,5 HBAR')).toBeInTheDocument();
     expect(d.enviar).not.toHaveBeenCalled();
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Assinar na carteira' }));
     expect(await screen.findByText('2,5 HBAR sacados para a sua carteira.')).toBeInTheDocument();
@@ -48,7 +48,7 @@ describe('Saque', () => {
     const d = deps({ aguardarRecibo: vi.fn(async () => 'tempo' as const) });
     render(<SaqueCom deps={d as never} aoTerminar={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Sacar para a minha carteira' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Assinar na carteira' }));
+    fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: 'Assinar na carteira' }));
     expect(await screen.findByText(/Não envie de novo/)).toBeInTheDocument();
   });
 

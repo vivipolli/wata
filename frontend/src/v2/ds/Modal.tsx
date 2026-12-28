@@ -25,7 +25,7 @@ export function Modal({ aberto, aoFechar, titulo, children, acoes, largura = 480
     const tecla = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); fechar(); }
       if (e.key === 'Tab' && caixa.current) {
-        const f = [...caixa.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+        const f = [...caixa.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
         if (!f.length) return;
         const p = f[0], u = f[f.length - 1];
         if (e.shiftKey && document.activeElement === p) { e.preventDefault(); u.focus(); }

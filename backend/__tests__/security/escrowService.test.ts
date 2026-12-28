@@ -12,6 +12,7 @@ import {
   EscrowService,
   EscrowError,
   ESCROW_ABI,
+  MAX_REOPENINGS,
   GOVERNANCE_MODES,
   PERIOD_STATES,
   governanceModeAt,
@@ -329,8 +330,37 @@ describe('reads', () => {
       auditHash: DIGEST_HEX,
       score: 40,
       scoreVersion: 2,
-      approvalDeadline: 0
+      approvalDeadline: 0,
+      submitter: ZeroAddress
     })
+  })
+
+  it('names who submitted the score, in lower case, because the contract never lets that account reopen it', async () => {
+    const submitter = '0x3A64E56BC635EF3DCD716AE2580D632FD1F57EFA'
+    ledger.queryResult = artifact.encodeFunctionResult('getPeriod', [[7, '0x' + DIGEST_HEX, 40, 2, submitter, 0]])
+    await expect(escrow.getPeriod(3, 7)).resolves.toMatchObject({ state: 'BelowThreshold', submitter: submitter.toLowerCase() })
+  })
+})
+
+describe('reopening reads', () => {
+  it('reads how many times a period was reopened', async () => {
+    ledger.queryResult = artifact.encodeFunctionResult('reopenings', [2])
+    await expect(escrow.getReopenings(3, 7)).resolves.toBe(2)
+    expect(artifact.decodeFunctionData('reopenings', ledger.calls[0].data).map(String)).toEqual(['3', '7'])
+  })
+
+  it('reads whether the contract is paused', async () => {
+    ledger.queryResult = artifact.encodeFunctionResult('paused', [true])
+    await expect(escrow.isPaused()).resolves.toBe(true)
+    ledger.queryResult = artifact.encodeFunctionResult('paused', [false])
+    await expect(escrow.isPaused()).resolves.toBe(false)
+  })
+
+  it('knows the reopening limit of the contract, read from the Solidity source', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'contracts', 'contracts', 'PESEscrowV3.sol'), 'utf8')
+    const match = /uint8 public constant MAX_REOPENINGS = (\d+);/.exec(source)
+    expect(match).not.toBeNull()
+    expect(MAX_REOPENINGS).toBe(Number(match![1]))
   })
 })
 

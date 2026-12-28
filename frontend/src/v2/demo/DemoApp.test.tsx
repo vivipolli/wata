@@ -127,6 +127,20 @@ describe('demo mode', () => {
     r.unmount();
   });
 
+  it('the committee sees a score below the threshold to reopen and a period already reopened, and the reopening stops at the simulated wallet', async () => {
+    const r = await abrir('comite', '/v2/gestor');
+    expect(await screen.findByText('Pode ser reaberto (1)')).toBeInTheDocument();
+    expect(screen.getByText('Aguardando novo score (1)')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Calcular o novo score' })).toHaveAttribute('href', '/demo/comite/v2/operar/2?reabrir=1&de=2025-01-01&ate=2025-12-31');
+    fireEvent.click(screen.getByRole('button', { name: 'Reabrir' }));
+    fireEvent.change(screen.getByLabelText('Motivo da reabertura'), { target: { value: 'Medições de 2019 foram corrigidas pelo laboratório.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preparar reabertura' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Assinar na carteira' }));
+    await screen.findByRole('dialog', { name: 'Demonstração: nada foi enviado' });
+    expect(ultima()).toMatchObject({ tipo: 'reabertura' });
+    r.unmount();
+  });
+
   it('a link to another site is explained, not followed', async () => {
     const r = await abrir('produtor', '/v2/certificado/1');
     const externo = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="http"]')].find(a => new URL(a.href).origin !== window.location.origin);

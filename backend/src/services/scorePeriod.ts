@@ -8,7 +8,10 @@ import type { HederaConsensusService } from './hcs'
 
 // LEDGER_MISMATCH: the on-chain period carries another audit hash than the stored batch (never resent)
 // OUTCOME_PENDING: an earlier submission of the same batch may still land; nothing is resent until it is known
+// NOT_REOPENED: the period is not in the Reopened state on-chain; PERIOD_MISMATCH: the dates or period id are not those of a
+// period of this agreement; NO_CHANGE: the new measurements give the audit hash the contract already holds
 export type ScorePeriodErrorCode = 'INVALID_PERIOD' | 'NOT_FOUND' | 'NOT_READY' | 'OVERLAP' | 'LEDGER' | 'LEDGER_MISMATCH' | 'OUTCOME_PENDING'
+  | 'NOT_REOPENED' | 'PERIOD_MISMATCH' | 'NO_CHANGE'
 
 export class ScorePeriodError extends Error {
   constructor(public readonly code: ScorePeriodErrorCode, message: string, cause?: unknown) {
@@ -22,8 +25,9 @@ interface ScorePeriodDatabase {
   getMeasurements(stationCode: string, from: Date, to: Date): Promise<any[]>
   reserveScoreBatch(data: {
     agreementId: number; auditHash: string; score: number; readingsCount: number
-    periodStart: Date; periodEnd: Date; scoreVersion: number; auditDocument: string
-  }): Promise<{ batchId: number; resumed: boolean } | { overlap: number }>
+    periodStart: Date; periodEnd: Date; scoreVersion: number; auditDocument: string; reopenPeriodId?: number
+  }): Promise<{ batchId: number; resumed: boolean } | { overlap: number } | { unchanged: number }>
+  getBatchOfPeriod(agreementId: number, periodId: number): Promise<{ period_start: Date | string | null; period_end: Date | string | null } | null>
   updateBatchStatus(batchId: number, status: string, submittedAt?: Date, periodId?: number): Promise<void>
   createOracleLog(data: { batchId: number; action: string; details?: string; transactionHash?: string }): Promise<number>
   getOracleLogForBatchAction(batchId: number, action: string): Promise<{ details: string | null } | null>
@@ -94,7 +98,7 @@ export class ScorePeriodOracle {
    * logFailure records failures that do not stop the submission (the HCS publication); the route passes
    * one bound to the request id. now() is injectable for the settle-window tests.
    */
-  async scorePeriod(agreementId: number, from: Date, to: Date, logFailure: FailureLog, now: () => number = Date.now) {
+  async scorePeriod(agreementId: number, from: Date, to: Date, logFailure: FailureLog, now: () => number = Date.now, reopenPeriodId?: number) {
     const { agreement, rows, result } = await this.compute(agreementId, from, to)
     if (result.status !== 'scored' || result.score === null || result.onchainScore === null) {
       return { status: 'no_score' as const, report: result }
@@ -107,6 +111,8 @@ export class ScorePeriodOracle {
         qualifier: r.qualifier, sampledAt: new Date(r.sampled_at).toISOString()
       }))
       .sort((a, b) => (a.ref + a.parameter < b.ref + b.parameter ? -1 : a.ref + a.parameter > b.ref + b.parameter ? 1 : 0))
+    // A reopened period is scored again under its own on-chain id: same period, same dates, a new audit hash
+    if (reopenPeriodId !== undefined) await this.checkReopened(agreement.blockchain_id, agreement.id, reopenPeriodId, from, to)
     const auditDocument = canonicalJson({
       type: 'wata-score-period',
       agreementId,
@@ -121,14 +127,18 @@ export class ScorePeriodOracle {
 
     const reservation = await this.database.reserveScoreBatch({
       agreementId, auditHash, score: result.score, readingsCount: rows.length,
-      periodStart: from, periodEnd: to, scoreVersion: this.rule.version, auditDocument
+      periodStart: from, periodEnd: to, scoreVersion: this.rule.version, auditDocument,
+      ...(reopenPeriodId !== undefined ? { reopenPeriodId } : {})
     })
     if ('overlap' in reservation) {
       throw new ScorePeriodError('OVERLAP', `The period overlaps batch ${reservation.overlap} of this agreement`)
     }
+    if ('unchanged' in reservation) {
+      throw new ScorePeriodError('NO_CHANGE', `The measurements give the same audit hash as batch ${reservation.unchanged}, which the contract already holds: add or correct measurements before scoring the period again`)
+    }
     const batchId = reservation.batchId
-    // The batch is the on-chain period
-    const periodId = batchId
+    // The batch is the on-chain period, except when the period is the one the manager reopened
+    const periodId = reopenPeriodId ?? batchId
 
     const escrow = this.escrow()
     let submission: { transactionId: string | null; transactionHash: string | null; state: string }
@@ -187,6 +197,21 @@ export class ScorePeriodOracle {
     }
   }
 
+  private async checkReopened(onchainAgreementId: number, agreementId: number, periodId: number, from: Date, to: Date) {
+    let state: string
+    try {
+      state = (await this.escrow().getPeriod(onchainAgreementId, periodId)).state
+    } catch (error) {
+      throw new ScorePeriodError('LEDGER', 'Reading the period on the ledger failed; nothing was reserved', error)
+    }
+    if (state !== 'Reopened') throw new ScorePeriodError('NOT_REOPENED', `Period ${periodId} is ${state} on-chain: only a period the manager reopened can be scored again`)
+    const earlier = await this.database.getBatchOfPeriod(agreementId, periodId)
+    const same = (a: Date | string | null | undefined, b: Date) => a != null && new Date(a).getTime() === b.getTime()
+    if (!earlier || !same(earlier.period_start, from) || !same(earlier.period_end, to)) {
+      throw new ScorePeriodError('PERIOD_MISMATCH', `Period ${periodId} was scored over other dates: a reopened period is scored again over the same dates`)
+    }
+  }
+
   /**
    * State of a resumed batch on the ledger. Returns the submission when the period already carries this
    * audit hash; null when it is certainly not on-chain (safe to send); throws when the period holds another
@@ -212,7 +237,8 @@ export class ScorePeriodOracle {
         }
       }
       const period = await escrow.getPeriod(onchainAgreementId, periodId)
-      if (period.state === 'None') return null
+      // None: never submitted. Reopened with another hash: the period still holds the score the manager reopened
+      if (period.state === 'None' || (period.state === 'Reopened' && period.auditHash.toLowerCase() !== auditHash.toLowerCase())) return null
       if (period.auditHash.toLowerCase() !== auditHash.toLowerCase()) {
         throw new ScorePeriodError('LEDGER_MISMATCH', `Period ${periodId} on-chain carries another audit hash than batch ${batchId}`)
       }

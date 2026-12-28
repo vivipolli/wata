@@ -87,8 +87,9 @@ function lerRelatorio(r: unknown): RelatorioNota | null {
 
 /** preview: free score from the stored measurements, on its own route (a backend without it answers 404, never a
  * paid submission); otherwise score and submit (the oracle account pays). */
-export async function calcularNota(agreementId: number, from: string, to: string, preview: boolean): Promise<ResultadoNota> {
-  const r = await apiClient.post(preview ? '/oracle/score-period/preview' : '/oracle/score-period', { agreementId, from, to });
+export async function calcularNota(agreementId: number, from: string, to: string, preview: boolean, reopenPeriodId?: number): Promise<ResultadoNota> {
+  // reopenPeriodId names the on-chain period the manager reopened: only the submission carries it (the preview is the same score)
+  const r = await apiClient.post(preview ? '/oracle/score-period/preview' : '/oracle/score-period', { agreementId, from, to, ...(!preview && reopenPeriodId !== undefined ? { reopenPeriodId } : {}) });
   const d = r.data?.data; const report = lerRelatorio(d?.report);
   if (!report) throw new Error('Unexpected answer from score-period');
   if (preview && d.status === 'preview' && Number.isInteger(d.measurements)) return { status: 'preview', measurements: d.measurements, report };

@@ -40,6 +40,15 @@ describe('OperarAcordo', () => {
     expect(post).toHaveBeenCalledWith('/agreements/5/link-onchain', { onchainAgreementId: 7 });
   });
 
+  it('names the period count among the terms that differ on-chain', async () => {
+    acordo = { ...BASE, blockchain_id: null };
+    post.mockRejectedValueOnce(falha(409, { code: 'TERMS_MISMATCH', mismatches: ['periodCount'] }));
+    montar();
+    fireEvent.change(await screen.findByLabelText('Número do acordo no contrato'), { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Conferir e vincular' }));
+    expect(await screen.findByText('Diferem no contrato: Períodos permitidos')).toBeInTheDocument();
+  });
+
   it('names the terms that differ on-chain when the link is refused', async () => {
     acordo = { ...BASE, blockchain_id: null };
     post.mockRejectedValueOnce(falha(409, { code: 'TERMS_MISMATCH', mismatches: ['funder', 'periodAmount'] }));
@@ -67,6 +76,71 @@ describe('OperarAcordo', () => {
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Enviar e pagar a taxa' }));
     expect(await screen.findByText('Período 4 enviado ao contrato com score 81')).toBeInTheDocument();
     expect(post).toHaveBeenLastCalledWith('/oracle/score-period', { agreementId: 5, from: '2024-01-01T00:00:00Z', to: '2024-12-31T23:59:59Z' });
+  });
+
+  describe('score of a reopened period', () => {
+    const montarReaberto = (busca = '?reabrir=4&de=2024-01-01&ate=2024-12-31') =>
+      render(<MemoryRouter initialEntries={[`/v2/operar/5${busca}`]}><Routes><Route path="/v2/operar/:id" element={<OperarAcordo />} /></Routes></MemoryRouter>);
+
+    it('says which period is being scored again, fills the dates of that period and sends its id with the submission only', async () => {
+      post.mockResolvedValueOnce(ok({ status: 'preview', measurements: 30, report: RELATORIO }));
+      montarReaberto();
+      expect(await screen.findByText('Novo score do período 4, reaberto pelo gestor. As datas são as do período e não mudam.')).toBeInTheDocument();
+      expect(screen.getByLabelText('De')).toHaveValue('2024-01-01');
+      expect(screen.getByLabelText('Até')).toHaveValue('2024-12-31');
+      fireEvent.click(screen.getByRole('button', { name: 'Calcular prévia' }));
+      await screen.findByText('Prévia (nada foi enviado)');
+      expect(post).toHaveBeenLastCalledWith('/oracle/score-period/preview', { agreementId: 5, from: '2024-01-01T00:00:00Z', to: '2024-12-31T23:59:59Z' });
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar ao contrato' }));
+      const dialogo = await screen.findByRole('dialog');
+      post.mockResolvedValueOnce(ok({ status: 'submitted', batchId: 8, periodId: 4, auditHash: 'ab'.repeat(32), onchainScore: 81, onchainState: 'PendingApproval', transactionId: '0.0.9@1.2', transactionHash: null, report: RELATORIO }, 201));
+      fireEvent.click(within(dialogo).getByRole('button', { name: 'Enviar e pagar a taxa' }));
+      expect(await screen.findByText('Período 4 enviado ao contrato com score 81')).toBeInTheDocument();
+      expect(post).toHaveBeenLastCalledWith('/oracle/score-period', { agreementId: 5, from: '2024-01-01T00:00:00Z', to: '2024-12-31T23:59:59Z', reopenPeriodId: 4 });
+    });
+
+    it('locks the dates of the reopened period so the new score cannot be sent over other dates', async () => {
+      montarReaberto();
+      expect(await screen.findByLabelText('De')).toBeDisabled();
+      expect(screen.getByLabelText('Até')).toBeDisabled();
+    });
+
+    it('lets the manager type the dates when the link has none, and still sends the period id', async () => {
+      post.mockResolvedValueOnce(ok({ status: 'preview', measurements: 30, report: RELATORIO }));
+      montarReaberto('?reabrir=4');
+      fireEvent.change(await screen.findByLabelText('De'), { target: { value: '2024-01-01' } });
+      fireEvent.change(screen.getByLabelText('Até'), { target: { value: '2024-12-31' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Calcular prévia' }));
+      await screen.findByText('Prévia (nada foi enviado)');
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar ao contrato' }));
+      const dialogo = await screen.findByRole('dialog');
+      post.mockResolvedValueOnce(ok({ status: 'submitted', batchId: 8, periodId: 4, auditHash: 'ab'.repeat(32), onchainScore: 81, onchainState: 'Approved', transactionId: '0.0.9@1.2', transactionHash: null, report: RELATORIO }, 201));
+      fireEvent.click(within(dialogo).getByRole('button', { name: 'Enviar e pagar a taxa' }));
+      await screen.findByText('Período 4 enviado ao contrato com score 81');
+      expect(post).toHaveBeenLastCalledWith('/oracle/score-period', expect.objectContaining({ reopenPeriodId: 4 }));
+    });
+
+    it.each([
+      ['NOT_REOPENED', 'Este período não está reaberto no contrato.'],
+      ['PERIOD_MISMATCH', 'As datas não são as do período reaberto.'],
+      ['NO_CHANGE', 'As medições não mudaram: o novo score teria o mesmo hash de auditoria do anterior. Importe ou corrija medições antes.']
+    ])('explains %s', async (code, texto) => {
+      post.mockResolvedValueOnce(ok({ status: 'preview', measurements: 30, report: RELATORIO }));
+      montarReaberto();
+      fireEvent.click(await screen.findByRole('button', { name: 'Calcular prévia' }));
+      await screen.findByText('Prévia (nada foi enviado)');
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar ao contrato' }));
+      const dialogo = await screen.findByRole('dialog');
+      post.mockRejectedValueOnce(falha(409, { code }));
+      fireEvent.click(within(dialogo).getByRole('button', { name: 'Enviar e pagar a taxa' }));
+      expect(await screen.findByText(texto)).toBeInTheDocument();
+    });
+
+    it('ignores a reopen parameter that is not a whole number', async () => {
+      montarReaberto('?reabrir=abc&de=x');
+      expect(await screen.findByLabelText('De')).not.toBeDisabled();
+      expect(screen.queryByText(/reaberto pelo gestor/)).toBeNull();
+    });
   });
 
   it('offers nothing to send when the preview has no score', async () => {

@@ -6,12 +6,17 @@ import { getGasPrice } from 'wagmi/actions';
 import { APP_CHAIN } from '../../config/rede';
 import { enviarPeloRelay } from '../app/relay';
 import {
-  clienteDecisao, codigoDaFalha, verificarChamada, valido, TENTATIVAS_CONFIRMACAO,
-  type ChamadaDecisao, type CodigoDecisao, type FalhaVerificacao, type PeriodoPendente, type Veredito,
+  clienteDecisao, codigoDaFalha, verificarChamada, verificarReabertura, valido, TENTATIVAS_CONFIRMACAO,
+  type ChamadaDecisao, type ChamadaReabertura, type CodigoDecisao, type Escolha, type FalhaVerificacao, type ItemDecisao,
 } from './gestor';
 
+// What the wallet signs: a decision (approve, reject) or a reopening, both anchored by the gate
+type Chamada = ChamadaDecisao | ChamadaReabertura;
+
 export interface DepsDecisao {
-  preparar: (agreementId: number, periodId: number, veredito: Veredito) => Promise<unknown>;
+  preparar: (agreementId: number, periodId: number, veredito: 'approve' | 'reject') => Promise<unknown>;
+  // Prepares the gate reopen call with the manager's written reason
+  reabrir: (agreementId: number, periodId: number, motivo: string) => Promise<unknown>;
   enviar: (tx: { to: `0x${string}`; data: `0x${string}`; account: `0x${string}` }) => Promise<`0x${string}`>;
   confirmar: (evidenceHash: string, transactionHash: string) => Promise<{ status: string; executedOnEscrow: boolean }>;
   esperar: (ms: number) => Promise<void>;
@@ -19,15 +24,18 @@ export interface DepsDecisao {
 
 export type FaseDecisao =
   | { fase: 'parado' }
-  | { fase: 'preparando'; item: PeriodoPendente; veredito: Veredito }
-  | { fase: 'revisar'; item: PeriodoPendente; veredito: Veredito; chamada: ChamadaDecisao }
-  | { fase: 'assinando'; item: PeriodoPendente; veredito: Veredito; chamada: ChamadaDecisao }
-  | { fase: 'confirmando'; item: PeriodoPendente; veredito: Veredito; chamada: ChamadaDecisao; hash: `0x${string}`; tentativa: number }
-  | { fase: 'concluido'; item: PeriodoPendente; veredito: Veredito; hash: `0x${string}`; executada: boolean }
-  | { fase: 'aindaNaoVisivel'; item: PeriodoPendente; veredito: Veredito; chamada: ChamadaDecisao; hash: `0x${string}` }
-  | { fase: 'verificacao'; item: PeriodoPendente; veredito: Veredito; falha: FalhaVerificacao }
-  | { fase: 'carteira'; item: PeriodoPendente; veredito: Veredito; recusou: boolean }
-  | { fase: 'falha'; item: PeriodoPendente; veredito: Veredito; codigo: CodigoDecisao; motivo?: string; hash?: `0x${string}` };
+  | { fase: 'preparando'; item: ItemDecisao; veredito: Escolha }
+  | { fase: 'revisar'; item: ItemDecisao; veredito: Escolha; chamada: Chamada }
+  | { fase: 'assinando'; item: ItemDecisao; veredito: Escolha; chamada: Chamada }
+  | { fase: 'confirmando'; item: ItemDecisao; veredito: Escolha; chamada: Chamada; hash: `0x${string}`; tentativa: number }
+  | { fase: 'concluido'; item: ItemDecisao; veredito: Escolha; hash: `0x${string}`; executada: boolean }
+  | { fase: 'aindaNaoVisivel'; item: ItemDecisao; veredito: Escolha; chamada: Chamada; hash: `0x${string}` }
+  | { fase: 'verificacao'; item: ItemDecisao; veredito: Escolha; falha: FalhaVerificacao }
+  | { fase: 'carteira'; item: ItemDecisao; veredito: Escolha; recusou: boolean }
+  | { fase: 'falha'; item: ItemDecisao; veredito: Escolha; codigo: CodigoDecisao; motivo?: string; hash?: `0x${string}` };
+
+/** What of an error is safe to log when its request held the reason text: kind, message and HTTP status, never the request. */
+const semCorpo = (e: unknown) => ({ name: (e as { name?: string })?.name, message: (e as { message?: string })?.message, status: (e as { response?: { status?: number } })?.response?.status });
 
 const recusouNaCarteira = (e: unknown) => {
   const t = `${(e as { name?: string })?.name ?? ''} ${(e as { message?: string })?.message ?? ''}`;
@@ -39,6 +47,7 @@ export function useDependenciasDecisao(): DepsDecisao {
   const { sendTransactionAsync } = useSendTransaction();
   return useMemo(() => ({
     preparar: clienteDecisao.preparar,
+    reabrir: clienteDecisao.reabrir,
     // No value is sent with a decision; the gas price comes from the relay itself
     enviar: tx => enviarPeloRelay({
       precoDoGas: () => getGasPrice(config, { chainId: APP_CHAIN.id }),
@@ -53,23 +62,35 @@ export function useDecisao(deps: DepsDecisao, delegado: string | undefined) {
   const [estado, setEstado] = useState<FaseDecisao>({ fase: 'parado' });
   const ocupado = useRef(false);
 
-  const preparar = useCallback(async (item: PeriodoPendente, veredito: Veredito) => {
+  // The reason the manager wrote for a reopening, shown again before signing
+  const [motivo, setMotivo] = useState('');
+
+  const preparar = useCallback(async (item: ItemDecisao, veredito: Escolha, texto?: string) => {
     if (ocupado.current || !delegado) return;
     ocupado.current = true;
     setEstado({ fase: 'preparando', item, veredito });
     try {
-      const c = await deps.preparar(item.agreementId, item.periodId, veredito);
-      const falha = await verificarChamada(c, { item, veredito, delegado });
+      let c: unknown; let falha: FalhaVerificacao | null;
+      if (veredito === 'reopen') {
+        const escrito = texto ?? '';
+        setMotivo(escrito.trim());
+        c = await deps.reabrir(item.agreementId, item.periodId, escrito.trim());
+        falha = await verificarReabertura(c, { item, delegado, motivo: escrito });
+      } else {
+        c = await deps.preparar(item.agreementId, item.periodId, veredito);
+        falha = await verificarChamada(c, { item, veredito, delegado });
+      }
       if (falha) { setEstado({ fase: 'verificacao', item, veredito, falha }); return; }
-      setEstado({ fase: 'revisar', item, veredito, chamada: c as ChamadaDecisao });
+      setEstado({ fase: 'revisar', item, veredito, chamada: c as Chamada });
     } catch (e) {
       const f = codigoDaFalha(e);
-      if (f.codigo === 'DESCONHECIDO' || f.codigo === 'INTERNAL') console.error('Preparing the decision failed:', e);
+      // The request of a reopening carries the written reason: it never reaches the console, only what failed
+      if (f.codigo === 'DESCONHECIDO' || f.codigo === 'INTERNAL') console.error('Preparing the decision failed:', veredito === 'reopen' ? semCorpo(e) : e);
       setEstado({ fase: 'falha', item, veredito, codigo: f.codigo, motivo: f.motivo });
     } finally { ocupado.current = false; }
   }, [deps, delegado]);
 
-  const confirmarAte = useCallback(async (item: PeriodoPendente, veredito: Veredito, chamada: ChamadaDecisao, hash: `0x${string}`) => {
+  const confirmarAte = useCallback(async (item: ItemDecisao, veredito: Escolha, chamada: Chamada, hash: `0x${string}`) => {
     for (let tentativa = 1; tentativa <= TENTATIVAS_CONFIRMACAO; tentativa++) {
       setEstado({ fase: 'confirmando', item, veredito, chamada, hash, tentativa });
       try {
@@ -118,5 +139,5 @@ export function useDecisao(deps: DepsDecisao, delegado: string | undefined) {
   }, [estado, confirmarAte]);
 
   const fechar = useCallback(() => { if (!ocupado.current) setEstado({ fase: 'parado' }); }, []);
-  return { estado, preparar, assinar, tentarConfirmarDeNovo, fechar };
+  return { estado, motivo, preparar, assinar, tentarConfirmarDeNovo, fechar };
 }

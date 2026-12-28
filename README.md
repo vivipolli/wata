@@ -6,7 +6,7 @@
   <a href="#recognition"><img src="docs/readme/badge-award.svg" height="30" alt="5th place, Hedera Africa Hackathon 2025"></a>
   <a href="#live-on-hedera-testnet"><img src="docs/readme/badge-testnet.svg" height="30" alt="Live on Hedera testnet"></a>
   <a href="#live-on-hedera-testnet"><img src="docs/readme/badge-sourcify.svg" height="30" alt="3 contracts verified on Sourcify, exact match"></a>
-  <a href="#built-to-be-trusted"><img src="docs/readme/badge-tests.svg" height="30" alt="1,905 automated tests, all passing"></a>
+  <a href="#built-to-be-trusted"><img src="docs/readme/badge-tests.svg" height="30" alt="2,031 automated tests, all passing"></a>
 </p>
 
 <h3 align="center">Paying for clean water, with proof anyone can check.</h3>
@@ -61,8 +61,8 @@ W.A.T.A. was awarded **5th place in the DLT for Operations track of the Hedera A
   <tr>
     <td valign="top"><sub>Public monitoring data from INEA, the Rio de Janeiro state environment institute, imported station by station. Every row is imported or reported with its reason.</sub></td>
     <td valign="top"><sub>Each period is scored against the CONAMA 357 class 2 limits, with parameter weights from INEA's water-quality index.</sub></td>
-    <td valign="top"><sub>The funder deposits into <code>PESEscrowV3</code>. Only the funder fixed for the agreement can deposit, and a score below the threshold is final.</sub></td>
-    <td valign="top"><sub>In governed agreements a manager decides under a registered <b>CoorRe</b> mandate, and the backend checks that the on-chain event matches the signed decision.</sub></td>
+    <td valign="top"><sub>The funder deposits into <code>PESEscrowV3</code>. Only the funder fixed for the agreement can deposit, and a score below the threshold is never paid.</sub></td>
+    <td valign="top"><sub>In governed agreements a manager decides under a registered <b>CoorRe</b> mandate, and the backend checks that the on-chain event matches the signed decision. A period below the threshold can be reopened for a new score at most twice, with a written reason whose hash goes on-chain.</sub></td>
     <td valign="top"><sub>Approved periods are paid to the producer. Audit records go to a Hedera Consensus Service topic, and each paid period can be certified as an NFT.</sub></td>
   </tr>
 </table>
@@ -108,7 +108,7 @@ Administration uses a 2-of-3 threshold key. The full deployment record, with eve
 
 Money and public proof leave no room for shortcuts, so the code is held to that standard.
 
-- **1,905 automated tests, all passing:** 1,160 in the backend (access control, safety and database), 615 in the interface and 130 on the contracts, including randomized accounting invariants.
+- **2,031 automated tests, all passing:** 1,226 in the backend (access control, safety and database), 675 in the interface and 130 on the contracts, including randomized accounting invariants.
 - **Pull payments and re-entrancy guards** in the escrow: a producer whose account refuses HBAR can pull the payment to another account of their choice, and nobody else, the admin included, can move it.
 - **Code guards** in [`tools/guards`](tools/guards) stop patterns that must never return, such as a secret, a local path or an internal note in a tracked file.
 - **No keys in the repository.** Configuration comes from environment variables, and the deployment records hold ids and hashes only.

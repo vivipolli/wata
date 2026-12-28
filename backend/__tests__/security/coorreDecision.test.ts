@@ -4,7 +4,10 @@
  * ledger and new ones follow one format.
  */
 import crypto from 'crypto'
-import { GATE_IFACE, buildDecisionDocument, encodeDecide, gateErrorName, jcs } from '../../src/lib/coorreDecision'
+import fs from 'fs'
+import path from 'path'
+import { Interface } from 'ethers'
+import { GATE_ABI, GATE_IFACE, buildDecisionDocument, buildReopenDocument, encodeDecide, encodeReopen, gateErrorName, jcs } from '../../src/lib/coorreDecision'
 
 const sha = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex')
 // The pilot's original inline serializer and document, kept here as the reference.
@@ -57,5 +60,63 @@ describe('buildDecisionDocument', () => {
     expect(gateErrorName(GATE_IFACE.encodeErrorResult('AlreadyDecided', []))).toBe('AlreadyDecided')
     expect(gateErrorName('0xdeadbeef')).toBeNull()
     expect(gateErrorName(undefined)).toBeNull()
+  })
+})
+
+describe('gate ABI', () => {
+  it('matches the compiled CoorReMandateGate artifact fragment by fragment, reopen included', () => {
+    const file = path.join(__dirname, '..', '..', '..', 'contracts', 'artifacts', 'contracts', 'CoorReMandateGate.sol', 'CoorReMandateGate.json')
+    const artifact = new Interface(JSON.parse(fs.readFileSync(file, 'utf8')).abi)
+    const embedded = new Interface(GATE_ABI)
+    const seen: string[] = []
+    // Parameter names may differ; the signature (selector or topic) and the mutability may not
+    embedded.forEachFunction(f => { seen.push(f.name); const a = artifact.getFunction(f.name)!; expect(f.selector).toBe(a.selector); expect(f.stateMutability).toBe(a.stateMutability); expect(f.outputs.map(o => o.baseType)).toEqual(a.outputs.map(o => o.baseType)) })
+    embedded.forEachEvent(e => { seen.push(e.name); expect(e.topicHash).toBe(artifact.getEvent(e.name)!.topicHash) })
+    embedded.forEachError(e => { seen.push(e.name); expect(e.selector).toBe(artifact.getError(e.name)!.selector) })
+    expect(seen).toEqual(expect.arrayContaining(['reopen', 'ReopenDecided', 'PeriodNotBelowThreshold', 'InvalidReason']))
+  })
+})
+
+describe('buildReopenDocument', () => {
+  const base = { chainId: 296, escrow: ESCROW, agreementId: 2, periodId: 7, auditHash: AUDIT, score: 40, scoreVersion: 1, mandateId: '0x' + MANDATE, delegate: DELEGATE, reason: 'Duas medições de março foram corrigidas pelo laboratório.' }
+
+  it('hashes the UTF-8 bytes of the reason text exactly as written, as the CoorRe adapter does, and keeps the text out of the document', () => {
+    const { document, reasonHash } = buildReopenDocument(base)
+    // Known vector, computed outside this code: printf '%s' "<text>" | sha256sum
+    expect(reasonHash).toBe('fd6adf29415bda94779734e9ac1729f8194f0fde2d9c3a428ea505b84876bf8e')
+    expect(reasonHash).toBe(sha(base.reason))
+    // Spaces around the text are part of the text: another text, another hash
+    expect(buildReopenDocument({ ...base, reason: ` ${base.reason} ` }).reasonHash).toBe('623ad92b441afe8cd21bf9dec6875efafa12776380de91fb442720593926e196')
+    expect(JSON.stringify(document)).not.toContain('laboratório')
+    expect(document).toMatchObject({ format: 'coorre-decision/1', decisionPoint: 'reopen-below-threshold-period', verdict: 'reopen', reasonHash, periodId: '7', auditHash: AUDIT.slice(2).toLowerCase() })
+  })
+
+  it('changes the evidence hash when the reason or the score being reopened changes', () => {
+    const h = buildReopenDocument(base).evidenceHash
+    expect(buildReopenDocument({ ...base }).evidenceHash).toBe(h)
+    expect(buildReopenDocument({ ...base, reason: base.reason + ' Outra.' }).evidenceHash).not.toBe(h)
+    expect(buildReopenDocument({ ...base, auditHash: '0x' + 'cd'.repeat(32) }).evidenceHash).not.toBe(h)
+  })
+
+  it('refuses a reason that is too short, too long or not text', () => {
+    for (const reason of ['', '   ', 'curto', '          curto   ', 'x'.repeat(2001), 5 as any]) expect(() => buildReopenDocument({ ...base, reason })).toThrow()
+  })
+
+  it('uses the gate reopen selector of escrow v3.2 (0x364d24af)', () => {
+    expect(GATE_IFACE.getFunction('reopen')!.selector).toBe('0x364d24af')
+    const { document, evidenceHash } = buildReopenDocument(base)
+    expect(encodeReopen(document, evidenceHash).slice(0, 10)).toBe('0x364d24af')
+  })
+
+  it('encodes the gate reopen call with the audit hash that was scored, the reason hash and the evidence hash', () => {
+    const { document, evidenceHash, reasonHash } = buildReopenDocument(base)
+    const tx = GATE_IFACE.parseTransaction({ data: encodeReopen(document, evidenceHash) })!
+    expect(tx.name).toBe('reopen')
+    expect(tx.args.mandateId).toBe('0x' + MANDATE)
+    expect(tx.args.agreementId).toBe(2n)
+    expect(tx.args.periodId).toBe(7n)
+    expect(tx.args.auditHash).toBe(AUDIT.toLowerCase())
+    expect(tx.args.reasonHash).toBe('0x' + reasonHash)
+    expect(tx.args.evidenceHash).toBe('0x' + evidenceHash)
   })
 })

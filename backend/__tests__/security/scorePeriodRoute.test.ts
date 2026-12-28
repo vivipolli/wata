@@ -36,6 +36,25 @@ describe('POST /api/oracle/score-period', () => {
   const post = (body: object) => request(app).post('/api/oracle/score-period').set('Authorization', `Bearer ${token}`).send(body)
   const BODY = { agreementId: 1, from: '2025-01-01', to: '2025-03-31' }
 
+  it('passes the period id of a reopening to the oracle, and refuses one that is not a whole number', async () => {
+    scorePeriod.mockResolvedValueOnce({ status: 'submitted' })
+    expect((await post({ ...BODY, reopenPeriodId: 7 })).status).toBe(201)
+    expect(scorePeriod).toHaveBeenCalledWith(1, expect.any(Date), expect.any(Date), expect.any(Function), undefined, 7)
+    for (const bad of [-1, 1.5, '7', null]) {
+      const res = await post({ ...BODY, reopenPeriodId: bad })
+      expect(res.status).toBe(400)
+      expect(res.body.data).toEqual({ code: 'INVALID_PERIOD' })
+    }
+    expect(scorePeriod).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([['NOT_REOPENED', 409], ['PERIOD_MISMATCH', 409], ['NO_CHANGE', 409]] as const)('answers %s with its status and code', async (code, status) => {
+    scorePeriod.mockRejectedValueOnce(new ScorePeriodError(code, 'message for the user'))
+    const res = await post({ ...BODY, reopenPeriodId: 7 })
+    expect(res.status).toBe(status)
+    expect(res.body.data).toEqual({ code })
+  })
+
   it('rejects malformed input with INVALID_PERIOD before scoring', async () => {
     const res = await post({ agreementId: '1', from: '2025-01-01', to: 'x' })
     expect(res.status).toBe(400)

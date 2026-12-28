@@ -32,6 +32,8 @@ const CACHE_MAX = 1000
 export interface PeriodReader {
   getAgreement(onchainAgreementId: number): Promise<Pick<EscrowAgreement, 'producer'>>
   getPeriod(onchainAgreementId: number, periodId: number): Promise<EscrowPeriod>
+  // Times the manager reopened the period (at most 2)
+  getReopenings(onchainAgreementId: number, periodId: number): Promise<number>
   // Tinybar amount as a decimal string
   pendingWithdrawal(address: string): Promise<string>
 }
@@ -45,6 +47,7 @@ export function createMirrorPeriodReader(env: NodeJS.ProcessEnv = process.env, f
   return {
     getAgreement: (agreementId) => escrow.getAgreement(agreementId),
     getPeriod: (agreementId, periodId) => escrow.getPeriod(agreementId, periodId),
+    getReopenings: (agreementId, periodId) => escrow.getReopenings(agreementId, periodId),
     async pendingWithdrawal(address) {
       const result = await raw.query(contract, iface.encodeFunctionData('pendingWithdrawals', [address]))
       const [amount] = iface.decodeFunctionResult('pendingWithdrawals', result)
@@ -75,7 +78,7 @@ async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Prom
   return out
 }
 
-type StoredBatch = { id: number; period_id: number | null; audit_hash: string; period_start: Date | string | null }
+type StoredBatch = { id: number; period_id: number | null; audit_hash: string; period_start: Date | string | null; period_end?: Date | string | null }
 
 // The batch behind a period: the one whose audit hash the contract holds (several batches can target
 // one period after a rejection), else the most recent one (batches come newest first).
@@ -83,8 +86,12 @@ function batchOf(batches: StoredBatch[], periodId: number, auditHash: string | n
   const own = batches.filter(b => b.period_id === periodId)
   const b = (auditHash ? own.find(x => x.audit_hash.toLowerCase() === auditHash.toLowerCase()) : undefined) ?? own[0]
   if (!b) return null
-  const start = b.period_start == null ? null : new Date(b.period_start)
-  return { id: b.id, periodStart: start && !Number.isNaN(start.getTime()) ? start.toISOString() : null }
+  const day = (v: Date | string | null | undefined) => {
+    const d = v == null ? null : new Date(v)
+    return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null
+  }
+  // The dates a reopened period must be scored over again
+  return { id: b.id, periodStart: day(b.period_start), periodEnd: day(b.period_end) }
 }
 
 export default function periodRoutes(database: PrismaDatabase, deps: { reader?: PeriodReader } = {}) {
@@ -134,7 +141,7 @@ export default function periodRoutes(database: PrismaDatabase, deps: { reader?: 
       const batches = await database.getBatchesByAgreement(id, BATCH_SCAN) as StoredBatch[]
       const ids = [...new Set(batches.map(b => b.period_id).filter((p): p is number => Number.isSafeInteger(p) && (p as number) >= 0))].sort((a, b) => a - b)
       const selected = ids.slice(-MAX_PERIODS)
-      let periods: (EscrowPeriod & { periodId: number })[]
+      let periods: (EscrowPeriod & { periodId: number; reopenings: number | null })[]
       let producer: string
       let pending: string
       try {
@@ -147,9 +154,13 @@ export default function periodRoutes(database: PrismaDatabase, deps: { reader?: 
           return [address, await cached(`w:${address}`, () => r.pendingWithdrawal(address))] as const
         })
         ;[periods, [producer, pending]] = await Promise.all([
-          mapLimited(selected, READ_CONCURRENCY, async (periodId) => ({
-            periodId, ...checkPeriod(await cached(`p:${onchainId}:${periodId}`, () => r.getPeriod(onchainId, periodId)))
-          })),
+          mapLimited(selected, READ_CONCURRENCY, async (periodId) => {
+            const p = checkPeriod(await cached(`p:${onchainId}:${periodId}`, () => r.getPeriod(onchainId, periodId)))
+            // Only a score below the threshold can be reopened, and a reopened one has been: the others read no count
+            const counted = p.state === 'BelowThreshold' || p.state === 'Reopened'
+            const reopenings = counted ? await cached(`r:${onchainId}:${periodId}`, () => r.getReopenings(onchainId, periodId)) : null
+            return { periodId, ...p, reopenings }
+          }),
           pendingRead
         ])
         if (!UINT_DECIMAL.test(pending)) throw new InvalidLedgerData('pending withdrawal is not an unsigned integer')
@@ -170,6 +181,8 @@ export default function periodRoutes(database: PrismaDatabase, deps: { reader?: 
             periodId: p.periodId,
             batch: batchOf(batches, p.periodId, p.state === 'None' ? null : p.auditHash),
             state: p.state as PeriodState,
+            // Times the manager reopened the period; null where the state has no such count
+            reopenings: p.reopenings,
             // The contract keeps score 0 and no hash until a batch reaches the period
             score: p.state === 'None' ? null : p.score,
             scoreVersion: p.state === 'None' ? null : p.scoreVersion,

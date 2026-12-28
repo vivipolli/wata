@@ -335,11 +335,26 @@ export class PrismaDatabase {
   async reserveScoreBatch(data: {
     agreementId: number; auditHash: string; score: number; readingsCount: number
     periodStart: Date; periodEnd: Date; scoreVersion: number; auditDocument: string
-  }): Promise<{ batchId: number; resumed: boolean } | { overlap: number }> {
+    // On-chain period the manager reopened: the batch that scored it is not an overlap, the new score replaces it
+    reopenPeriodId?: number
+  }): Promise<{ batchId: number; resumed: boolean } | { overlap: number } | { unchanged: number }> {
     return this.prisma.$transaction(async tx => {
-      const overlapping = await tx.batches.findFirst({
-        where: { agreement_id: data.agreementId, period_start: { lte: data.periodEnd }, period_end: { gte: data.periodStart } }
+      const reopen = data.reopenPeriodId
+      const candidates = await tx.batches.findMany({
+        where: {
+          agreement_id: data.agreementId, period_start: { lte: data.periodEnd }, period_end: { gte: data.periodStart },
+          // period_id is null until a batch is submitted: a plain "not equal" would drop those rows
+          ...(reopen !== undefined ? { OR: [{ period_id: null }, { period_id: { not: reopen } }] } : {})
+        },
+        orderBy: { id: 'asc' }
       })
+      // A submitted batch always wins: resuming a pending one next to it would open a second period over the same dates
+      const overlapping = candidates.find(b => b.validation_status === 'submitted') ?? candidates[0]
+      if (reopen !== undefined) {
+        // The contract never takes an audit hash twice: the same hash means the measurements did not change
+        const sameHash = await tx.batches.findUnique({ where: { audit_hash: data.auditHash } })
+        if (sameHash && sameHash.agreement_id === data.agreementId && sameHash.period_id === reopen) return { unchanged: sameHash.id }
+      }
       if (overlapping) {
         const resumable = overlapping.audit_hash === data.auditHash && overlapping.validation_status !== 'submitted'
         return resumable ? { batchId: overlapping.id, resumed: true } : { overlap: overlapping.id }
@@ -359,6 +374,11 @@ export class PrismaDatabase {
       })
       return { batchId: batch.id, resumed: false }
     })
+  }
+
+  /** The most recent batch submitted to an on-chain period of the agreement. */
+  async getBatchOfPeriod(agreementId: number, periodId: number): Promise<batches | null> {
+    return this.prisma.batches.findFirst({ where: { agreement_id: agreementId, period_id: periodId }, orderBy: { id: 'desc' } })
   }
 
   async attachBatchLedgerReferences(batchId: number, info: { hfsFileId?: string | null; hcsTransactionId?: string | null }): Promise<void> {
@@ -481,14 +501,15 @@ export class PrismaDatabase {
   }
 
   /** Stores a prepared decision document; the same document (same evidence hash) is stored once. */
-  async saveDecisionDocument(data: { agreementId: number; onchainAgreementId: number; periodId: number; verdict: string; delegate: string; mandateId: string; gate: string; evidenceHash: string; documentJson: string; createdBy: number }) {
+  async saveDecisionDocument(data: { agreementId: number; onchainAgreementId: number; periodId: number; verdict: string; delegate: string; mandateId: string; gate: string; evidenceHash: string; documentJson: string; createdBy: number; reasonText?: string; reasonHash?: string }) {
     return this.prisma.decision_documents.upsert({
       where: { evidence_hash: data.evidenceHash },
       update: {},
       create: {
         agreement_id: data.agreementId, onchain_agreement_id: data.onchainAgreementId, period_id: data.periodId, verdict: data.verdict,
         delegate: data.delegate, mandate_id: data.mandateId, gate: data.gate, evidence_hash: data.evidenceHash,
-        document_json: data.documentJson, created_by: data.createdBy
+        document_json: data.documentJson, created_by: data.createdBy,
+        reason_text: data.reasonText ?? null, reason_hash: data.reasonHash ?? null
       }
     })
   }

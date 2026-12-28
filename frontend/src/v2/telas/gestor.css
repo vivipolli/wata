@@ -8,5 +8,9 @@
 .gestor-doc dt { color: var(--c-texto-2); }
 .gestor-doc dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 420px) { .gestor-doc { grid-template-columns: minmax(0, 1fr); } .gestor-acoes { width: 100%; } .gestor-acoes > * { flex: 1; } }
+/* Reason of a reopening: a field like the others, taller */
+.gestor-motivo { width: 100%; box-sizing: border-box; font: inherit; color: var(--c-texto); background: var(--c-superficie); border: 1px solid var(--c-linha-forte); border-radius: 12px; padding: 10px 12px; resize: vertical; min-height: 7em; }
+.gestor-motivo:focus-visible { outline: 2px solid var(--c-foco, currentColor); outline-offset: 2px; }
+.gestor-motivo[aria-invalid="true"] { border-color: var(--c-estado-rejeitado); }
 /* Expired approval window: text and border, never colour alone */
 .rotulo-vencido { display: inline-flex; width: fit-content; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--c-estado-rejeitado); color: var(--c-texto); background: var(--c-estado-rejeitado-fundo); }

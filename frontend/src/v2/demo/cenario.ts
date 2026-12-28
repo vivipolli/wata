@@ -52,7 +52,7 @@ export interface Cenario {
   saldo: Record<number, Omit<SaldoApi, 'readAt'>>;
   documentos: Record<number, { document: string; auditHash: string }>;
   // Period id and on-chain state of each batch, with the decision deadline of a pending one
-  periodos: Record<number, { batchId: number; periodId: number; state: string; score: number; approvalDeadline: string | null }[]>;
+  periodos: Record<number, { batchId: number; periodId: number; state: string; score: number; approvalDeadline: string | null; reopenings?: number | null }[]>;
   medicoes: { id: number; station_code: string; parameter: string; value: number | null; unit: string; qualifier: string | null; sampled_at: string; source: string; source_ref: string }[];
   certificados: Record<number, Record<string, unknown>>;
   fonte: string;
@@ -60,10 +60,10 @@ export interface Cenario {
 
 /** Canonical audit document of a period, built like the backend's (services/scorePeriod.ts): its SHA-256 is the
  * audit hash the screens show, so the browser check of the document really matches. */
-async function documentoAuditoria(acordoId: number, ano: string, periodoId: number) {
+async function documentoAuditoria(acordoId: number, ano: string, periodoId: number, onchainId = 0) {
   const dados = ANOS_IM0010[ano];
   const document = jcs({
-    type: 'wata-score-period', demo: 'illustrative agreement; real INEA measurements', agreementId: acordoId, onchainAgreementId: 0, periodId: periodoId,
+    type: 'wata-score-period', demo: 'illustrative agreement; real INEA measurements', agreementId: acordoId, onchainAgreementId: onchainId, periodId: periodoId,
     station: 'IM0010', period: { from: `${ano}-01-01T00:00:00.000Z`, to: `${ano}-12-31T23:59:59.000Z` }, rule: { version: dados.relatorio.ruleVersion },
     measurements: dados.medicoes.map(m => ({ ref: `${m.source}:${m.source_ref}`, parameter: m.parameter, value: m.value, unit: m.unit, qualifier: m.qualifier, sampledAt: m.sampled_at }))
       .sort((a, b) => (a.ref + a.parameter).localeCompare(b.ref + b.parameter)),
@@ -76,6 +76,9 @@ async function documentoAuditoria(acordoId: number, ano: string, periodoId: numb
 export async function montarCenario(agora = Date.now()): Promise<Cenario> {
   const d2019 = await documentoAuditoria(1, '2019', 0);
   const d2025 = await documentoAuditoria(1, '2025', 1);
+  // Agreement 2 (threshold 75): the 2019 score (73) fell below it, and the manager reopened the 2025 one (72)
+  const d2019b = await documentoAuditoria(2, '2019', 0, 1);
+  const d2025b = await documentoAuditoria(2, '2025', 1, 1);
   const criado = '2026-10-01T12:00:00.000Z';
   const acordos: Cenario['acordos'] = [
     {
@@ -87,7 +90,7 @@ export async function montarCenario(agora = Date.now()): Promise<Cenario> {
     {
       id: 2, agreement_hash: `0x${'0'.repeat(60)}de2a`, producer_name: 'Chácara Lagoa (ilustrativo)', producer_address: endereco('de04'),
       base_value: 800, hectares: 7, duration_days: 1825, created_at: '2026-10-20T12:00:00.000Z', is_active: true,
-      station_code: 'IM0010', governance_mode: 'HYBRID', score_threshold: 70, period_amount: hbar(30n),
+      blockchain_id: 1, station_code: 'IM0010', governance_mode: 'HYBRID', score_threshold: 75, period_amount: hbar(30n),
       investor_address: ENDERECOS.financiador,
     },
   ];
@@ -98,7 +101,12 @@ export async function montarCenario(agora = Date.now()): Promise<Cenario> {
       { id: 2, agreement_id: 1, audit_hash: d2025.auditHash, score: ANOS_IM0010['2025'].relatorio.score as number, validation_status: 'submitted', created_at: new Date(agora - 2 * DIA).toISOString(),
         period_id: 1, period_start: '2025-01-01T00:00:00.000Z', period_end: '2025-12-31T23:59:59.000Z', score_version: 1, transaction_hash: HASH_REGISTRO(2) },
     ],
-    2: [],
+    2: [
+      { id: 3, agreement_id: 2, audit_hash: d2019b.auditHash, score: ANOS_IM0010['2019'].relatorio.score as number, validation_status: 'submitted', created_at: '2026-10-22T12:00:00.000Z',
+        period_id: 0, period_start: '2019-01-01T00:00:00.000Z', period_end: '2019-12-31T23:59:59.000Z', score_version: 1, transaction_hash: HASH_REGISTRO(7) },
+      { id: 4, agreement_id: 2, audit_hash: d2025b.auditHash, score: ANOS_IM0010['2025'].relatorio.score as number, validation_status: 'submitted', created_at: '2026-10-23T12:00:00.000Z',
+        period_id: 1, period_start: '2025-01-01T00:00:00.000Z', period_end: '2025-12-31T23:59:59.000Z', score_version: 1, transaction_hash: HASH_REGISTRO(8) },
+    ],
   };
   const pagamentos: Cenario['pagamentos'] = {
     1: [{
@@ -117,11 +125,17 @@ export async function montarCenario(agora = Date.now()): Promise<Cenario> {
   const saldo: Cenario['saldo'] = {
     1: { agreementId: 1, onchainId: 0, unit: 'tinybar', funder: ENDERECOS.financiador, deposited: hbar(150n), released: hbar(50n), refunded: '0', committed: '0', free: hbar(100n),
       periodAmount: VALOR_PERIODO, scoreThreshold: 70, mode: 'HYBRID', active: true, periodCount: 12, periodsOpened: 2, source: 'mirror-node' },
+    2: { agreementId: 2, onchainId: 1, unit: 'tinybar', funder: ENDERECOS.financiador, deposited: hbar(60n), released: '0', refunded: '0', committed: '0', free: hbar(60n),
+      periodAmount: hbar(30n), scoreThreshold: 75, mode: 'HYBRID', active: true, periodCount: 12, periodsOpened: 2, source: 'mirror-node' },
   };
   const periodos: Cenario['periodos'] = {
     1: [
       { batchId: 1, periodId: 0, state: 'Released', score: ANOS_IM0010['2019'].relatorio.onchainScore as number, approvalDeadline: null },
       { batchId: 2, periodId: 1, state: 'PendingApproval', score: ANOS_IM0010['2025'].relatorio.onchainScore as number, approvalDeadline: new Date(agora + 5 * DIA).toISOString() },
+    ],
+    2: [
+      { batchId: 3, periodId: 0, state: 'BelowThreshold', score: ANOS_IM0010['2019'].relatorio.onchainScore as number, approvalDeadline: null, reopenings: 0 },
+      { batchId: 4, periodId: 1, state: 'Reopened', score: ANOS_IM0010['2025'].relatorio.onchainScore as number, approvalDeadline: null, reopenings: 1 },
     ],
   };
   const medicoes = Object.values(ANOS_IM0010).flatMap(a => a.medicoes).map((m, i) => ({ id: i + 1, ...m }));

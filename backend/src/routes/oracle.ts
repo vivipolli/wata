@@ -12,7 +12,8 @@ import { toBatchSummary } from './dto/batch'
 import { ACCESS_DENIED_STATUS, canReadAddress, canReadAgreement, canReadGlobal, viewerOf } from '../middleware/agreementAccess'
 
 const SCORE_PERIOD_STATUS: Record<ScorePeriodErrorCode, number> = {
-  INVALID_PERIOD: 400, NOT_FOUND: 404, NOT_READY: 409, OVERLAP: 409, LEDGER: 502, LEDGER_MISMATCH: 409, OUTCOME_PENDING: 409
+  INVALID_PERIOD: 400, NOT_FOUND: 404, NOT_READY: 409, OVERLAP: 409, LEDGER: 502, LEDGER_MISMATCH: 409, OUTCOME_PENDING: 409,
+  NOT_REOPENED: 409, PERIOD_MISMATCH: 409, NO_CHANGE: 409
 }
 // The per-period oracle logs the escrow submission with its transaction hash, either when it sent it or when
 // it found a lost submission on the ledger (reconciled)
@@ -57,9 +58,11 @@ export default function oracleRoutes(
    * when there is a score, submits it to the escrow. No score: 200 with the report, nothing on-chain.
    */
   const scoreInput = (req: Request) => {
-    const { agreementId, from, to } = req.body ?? {}
-    const ok = Number.isSafeInteger(agreementId) && agreementId >= 0 && isIsoDate(from) && isIsoDate(to)
-    return ok ? { agreementId: agreementId as number, from: new Date(from), to: new Date(to) } : null
+    const { agreementId, from, to, reopenPeriodId } = req.body ?? {}
+    // Only a whole non-negative number names a period to score again; anything else is refused, never ignored
+    const reopenOk = reopenPeriodId === undefined || (Number.isSafeInteger(reopenPeriodId) && reopenPeriodId >= 0)
+    const ok = Number.isSafeInteger(agreementId) && agreementId >= 0 && isIsoDate(from) && isIsoDate(to) && reopenOk
+    return ok ? { agreementId: agreementId as number, from: new Date(from), to: new Date(to), reopenPeriodId: reopenPeriodId as number | undefined } : null
   }
   const invalidPeriod = (res: Response) =>
     res.status(400).json({ success: false, error: 'agreementId (integer) and ISO from/to dates are required', data: { code: 'INVALID_PERIOD' } } as ApiResponse)
@@ -102,7 +105,10 @@ export default function oracleRoutes(
     if (!input || (req.body as Record<string, unknown>).preview !== undefined) return invalidPeriod(res)
     try {
       // A failure that does not stop the submission (HCS publication) is logged under this request id
-      const outcome = await scorePeriodOracle.scorePeriod(input.agreementId, input.from, input.to, (context, error) => { logServerError(res, context, error) })
+      const logFailure = (context: string, error: unknown) => { logServerError(res, context, error) }
+      const outcome = input.reopenPeriodId === undefined
+        ? await scorePeriodOracle.scorePeriod(input.agreementId, input.from, input.to, logFailure)
+        : await scorePeriodOracle.scorePeriod(input.agreementId, input.from, input.to, logFailure, undefined, input.reopenPeriodId)
       res.status(outcome.status === 'submitted' ? 201 : 200).json({ success: true, data: outcome } as ApiResponse)
     } catch (error) {
       scoreFailure(res, error)

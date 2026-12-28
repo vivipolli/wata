@@ -26,6 +26,9 @@ export const ESCROW_ABI = [
   'function setFunder(uint256 agreementId, address newFunder)',
   'function deactivateAgreement(uint256 agreementId)',
   'function admin() view returns (address)',
+  // Reads that mirror the contract's reopen() rules before a manager is handed a call to sign
+  'function reopenings(uint256, uint256) view returns (uint8)',
+  'function paused() view returns (bool)',
   'function freeBalance(uint256 agreementId) view returns (uint256)',
   'event BatchSubmitted(uint256 indexed agreementId, uint256 indexed periodId, bytes32 auditHash, uint8 score, uint16 scoreVersion, uint8 state)',
   'event PeriodReleased(uint256 indexed agreementId, uint256 indexed periodId, address indexed producer, uint256 amount)',
@@ -36,6 +39,9 @@ export const ESCROW_ABI = [
   'error NotAdmin()', 'error ZeroAddress()', 'error ZeroValue()', 'error AgreementNotFound()', 'error AgreementInactive()',
   'error InvalidState()', 'error SameAccount()', 'error DeadlineNotReached()', 'error ExceedsFree()', 'error ContractPaused()'
 ]
+
+// PESEscrowV3.MAX_REOPENINGS: times the financial manager may reopen the same below-threshold period; a test compares it with the source
+export const MAX_REOPENINGS = 2
 
 // Order must follow the Solidity enum declarations.
 export const GOVERNANCE_MODES = ['AUTO', 'HYBRID'] as const
@@ -175,6 +181,8 @@ export interface EscrowPeriod {
   scoreVersion: number
   // Unix seconds; 0 when no approval is pending
   approvalDeadline: number
+  // Account that sent the score (lower case); the contract never lets it reopen or approve the period
+  submitter: string
 }
 
 // Same gas cap the server uses for its own escrow calls (hedera.ts ESCROW_EXECUTE_GAS); a cap, not a charge
@@ -408,8 +416,23 @@ export class EscrowService {
       auditHash: String(p.auditHash).slice(2),
       score: Number(p.score),
       scoreVersion: Number(p.scoreVersion),
-      approvalDeadline: Number(p.approvalDeadline)
+      approvalDeadline: Number(p.approvalDeadline),
+      submitter: String(p.submitter).toLowerCase()
     }
+  }
+
+  /** How many times the period was reopened (at most MAX_REOPENINGS). */
+  async getReopenings(agreementId: number, periodId: number): Promise<number> {
+    requireUint(agreementId, Number.MAX_SAFE_INTEGER, 'agreementId')
+    requireUint(periodId, Number.MAX_SAFE_INTEGER, 'periodId')
+    const result = await this.ledger.query(this.address, this.iface.encodeFunctionData('reopenings', [agreementId, periodId]))
+    return Number(this.iface.decodeFunctionResult('reopenings', result)[0])
+  }
+
+  /** Whether the contract is paused (a paused escrow refuses reopen()). */
+  async isPaused(): Promise<boolean> {
+    const result = await this.ledger.query(this.address, this.iface.encodeFunctionData('paused', []))
+    return Boolean(this.iface.decodeFunctionResult('paused', result)[0])
   }
 
   private async executeOrFail(data: string, label: string, onPrepared?: OnPrepared): Promise<ContractExecution> {

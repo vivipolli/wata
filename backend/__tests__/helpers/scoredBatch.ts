@@ -13,6 +13,6 @@ export async function createScoredBatch(
   const reserved = await database.reserveScoreBatch({
     ...input, periodStart, periodEnd, scoreVersion: 1, auditDocument: JSON.stringify({ test: input.auditHash })
   })
-  if (!('batchId' in reserved)) throw new Error(`test batch overlaps batch ${reserved.overlap}`)
+  if (!('batchId' in reserved)) throw new Error(`test batch overlaps batch ${'overlap' in reserved ? reserved.overlap : reserved.unchanged}`)
   return reserved.batchId
 }

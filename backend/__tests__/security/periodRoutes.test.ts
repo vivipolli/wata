@@ -33,12 +33,12 @@ const sign = (u: { id: number; email: string; role: string }) => jwt.sign({ user
 const HASH = 'ab'.repeat(32)
 
 let db: any
-let reader: { getAgreement: jest.Mock; getPeriod: jest.Mock; pendingWithdrawal: jest.Mock }
+let reader: { getAgreement: jest.Mock; getPeriod: jest.Mock; getReopenings: jest.Mock; pendingWithdrawal: jest.Mock }
 let app: express.Application
 
 const localAgreement = (o: Record<string, unknown> = {}) =>
   ({ id: 17, producer_address: '0x742d35Cc6639C0532fEb217F5e4B9af48Bf9bA2A', blockchain_id: 0, is_active: true, ...o })
-const batch = (id: number, period_id: number | null, audit_hash: string, period_start: string | null) => ({ id, period_id, audit_hash, period_start })
+const batch = (id: number, period_id: number | null, audit_hash: string, period_start: string | null, period_end: string | null = period_start === null ? null : '2017-12-31T23:59:59Z') => ({ id, period_id, audit_hash, period_start, period_end })
 const period = (o: Record<string, unknown> = {}) => ({ state: 'Released', auditHash: HASH, score: 82, scoreVersion: 1, approvalDeadline: 0, ...o })
 
 beforeEach(() => {
@@ -54,6 +54,7 @@ beforeEach(() => {
   reader = {
     getAgreement: jest.fn(async () => ({ producer: PRODUCER_ADDR })),
     getPeriod: jest.fn(async (_a: number, p: number) => (p === 1 ? period() : period({ state: 'BelowThreshold', score: 40 }))),
+    getReopenings: jest.fn(async () => 1),
     pendingWithdrawal: jest.fn(async () => '0')
   }
   app = express()
@@ -81,17 +82,35 @@ describe('GET /api/periods/agreement/:id', () => {
     })
   })
 
+  it('says how many times a below-threshold or reopened period was reopened, and reads it for those only', async () => {
+    reader.getPeriod.mockImplementation(async (_a: number, p: number) => (p === 1 ? period() : period({ state: 'Reopened', score: 40 })))
+    const res = await get('17')
+    expect(reader.getReopenings.mock.calls).toEqual([[0, 2]])
+    expect(res.body.data.periods.map((p: { reopenings: unknown }) => p.reopenings)).toEqual([null, 1])
+    reader.getPeriod.mockImplementation(async (_a: number, p: number) => (p === 1 ? period() : period({ state: 'BelowThreshold', score: 40 })))
+    reader.getReopenings.mockClear()
+    // The answer is cached for a few seconds per period: a new agreement id reads again
+    db.getAgreement.mockResolvedValue(localAgreement({ id: 19, blockchain_id: 5 }))
+    expect((await get('19')).body.data.periods[1]).toMatchObject({ state: 'BelowThreshold', reopenings: 1 })
+  })
+
+  it('answers 502 when the reopening count cannot be read', async () => {
+    reader.getReopenings.mockRejectedValue(new Error('mirror down'))
+    db.getAgreement.mockResolvedValue(localAgreement({ id: 20, blockchain_id: 6 }))
+    expect((await get('20')).status).toBe(502)
+  })
+
   it('joins each period to the batch whose audit hash the contract holds, else to the newest one', async () => {
     const res = await get('17')
     // Period 2 holds HASH: the older batch 10, not the newer resubmission 30
     expect(res.body.data.periods.map((p: { batch: unknown }) => p.batch)).toEqual([
-      { id: 20, periodStart: '2016-01-01T00:00:00.000Z' },
-      { id: 10, periodStart: '2016-12-01T00:00:00.000Z' }
+      { id: 20, periodStart: '2016-01-01T00:00:00.000Z', periodEnd: '2017-12-31T23:59:59.000Z' },
+      { id: 10, periodStart: '2016-12-01T00:00:00.000Z', periodEnd: '2017-12-31T23:59:59.000Z' }
     ])
     reader.getPeriod.mockResolvedValue(period({ state: 'None', auditHash: '0'.repeat(64) }))
     db.getAgreement.mockResolvedValue(localAgreement({ id: 18, blockchain_id: 1 }))
     db.getBatchesByAgreement.mockResolvedValue([batch(31, 2, 'cd'.repeat(32), null), batch(11, 2, HASH, '2016-12-01T00:00:00Z')])
-    expect((await get('18')).body.data.periods[0].batch).toEqual({ id: 31, periodStart: null })
+    expect((await get('18')).body.data.periods[0].batch).toEqual({ id: 31, periodStart: null, periodEnd: null })
   })
 
   it('reads the pending withdrawal of the producer the contract pays and flags a different stored address', async () => {
@@ -124,7 +143,7 @@ describe('GET /api/periods/agreement/:id', () => {
   it('hides score, hash and rule version of a period the contract never received', async () => {
     reader.getPeriod.mockResolvedValue(period({ state: 'None', score: 0, scoreVersion: 0, auditHash: '0'.repeat(64) }))
     const res = await get('17')
-    expect(res.body.data.periods[0]).toEqual({ periodId: 1, batch: { id: 20, periodStart: '2016-01-01T00:00:00.000Z' }, state: 'None', score: null, scoreVersion: null, auditHash: null, approvalDeadline: null, expired: false })
+    expect(res.body.data.periods[0]).toEqual({ periodId: 1, batch: { id: 20, periodStart: '2016-01-01T00:00:00.000Z', periodEnd: '2017-12-31T23:59:59.000Z' }, state: 'None', reopenings: null, score: null, scoreVersion: null, auditHash: null, approvalDeadline: null, expired: false })
   })
 
   it('returns the approval deadline as an ISO date', async () => {

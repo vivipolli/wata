@@ -6,7 +6,7 @@ import type { AcaoPaga } from '../dados/custos';
 
 export type TipoAcao =
   | 'criarAcordo' | 'vincular' | 'nota' | 'liberacao' | 'reprocessar' | 'nftPreparar' | 'medicoes' | 'importarInea' | 'conta'
-  | 'deposito' | 'saque' | 'decisaoAprovar' | 'decisaoRejeitar' | 'carteira' | 'servidor' | 'linkExterno' | 'previaAno';
+  | 'deposito' | 'saque' | 'decisaoAprovar' | 'decisaoRejeitar' | 'reabertura' | 'carteira' | 'servidor' | 'linkExterno' | 'previaAno';
 
 export interface AcaoDemo {
   tipo: TipoAcao;

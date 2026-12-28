@@ -6,7 +6,7 @@
  * and is recorded, so a test fails when a screen starts asking for something the demo cannot show. */
 import { AxiosError, type AxiosAdapter, type AxiosInstance, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { encodeFunctionData, parseAbi } from 'viem';
-import { ABI_DECIDE, CODIGO_VEREDITO, jcs, sha256Hex, type Veredito } from '../dados/gestor';
+import { ABI_DECIDE, ABI_REOPEN, CODIGO_VEREDITO, MOTIVO_MAX, MOTIVO_MIN, jcs, sha256Hex, type Veredito } from '../dados/gestor';
 import { anunciar, nuncaResponde, type AcaoDemo } from './acoes';
 import { ANOS_IM0010 } from './dadosInea';
 import { ENDERECOS, ID_MANDATO, ID_TOKEN, usuarioDemo, type Cenario, type PapelDemo } from './cenario';
@@ -42,7 +42,7 @@ function periodos(ctx: Contexto, id: string): Resposta {
     agreementId: a.id, onchainId: a.blockchain_id, unit: 'tinybar', source: 'mirror-node', readAt: new Date().toISOString(), truncated: false,
     periods: (ctx.cenario.periodos[a.id] ?? []).map(p => {
       const lote = lotes.find(l => l.id === p.batchId)!;
-      return { periodId: p.periodId, batch: { id: lote.id, periodStart: lote.period_start ?? null }, state: p.state, score: p.score, scoreVersion: 1, auditHash: lote.audit_hash, approvalDeadline: p.approvalDeadline,
+      return { periodId: p.periodId, batch: { id: lote.id, periodStart: lote.period_start ?? null, periodEnd: lote.period_end ?? null }, state: p.state, reopenings: p.reopenings ?? null, score: p.score, scoreVersion: 1, auditHash: lote.audit_hash, approvalDeadline: p.approvalDeadline,
         expired: p.state === 'PendingApproval' && !!p.approvalDeadline && Date.now() > Date.parse(p.approvalDeadline) };
     }),
     pendingWithdrawal: { address: a.producer_address.toLowerCase(), amount: '0', matchesRegistered: true },
@@ -78,6 +78,28 @@ async function chamadaDecisao(ctx: Contexto, acordoId: string, periodoId: string
   const data = encodeFunctionData({ abi: ABI_DECIDE, functionName: 'decide',
     args: [ID_MANDATO, BigInt(a.blockchain_id), BigInt(p.periodId), `0x${lote.audit_hash}` as `0x${string}`, CODIGO_VEREDITO[veredito], `0x${evidenceHash}` as `0x${string}`] });
   return ok({ to: ENDERECOS.portao, data, evidenceHash, document, approvalDeadline: Math.floor(Date.parse(p.approvalDeadline ?? '') / 1000) || 0 });
+}
+
+// Answer of POST /decisions/reopen/:agreementId/:periodId (backend routes/decisions.ts): the rules of the contract hold here too
+async function chamadaReabertura(ctx: Contexto, acordoId: string, periodoId: string): Promise<Resposta> {
+  const motivo = typeof ctx.corpo.reason === 'string' ? ctx.corpo.reason.trim() : '';
+  if (motivo.length < MOTIVO_MIN || motivo.length > MOTIVO_MAX) return falha(400, 'Invalid reason', { code: 'INVALID_REASON' });
+  const a = acordo(ctx, acordoId);
+  const p = a ? ctx.cenario.periodos[a.id]?.find(x => x.periodId === Number(periodoId)) : undefined;
+  const lote = p ? ctx.cenario.lotes[a!.id].find(l => l.id === p.batchId) : undefined;
+  if (!a || !p || !lote || a.blockchain_id == null) return falha(404, 'Period not found', { code: 'PERIOD_NOT_BELOW_THRESHOLD' });
+  if (p.state !== 'BelowThreshold') return falha(409, 'Period not below the threshold', { code: 'PERIOD_NOT_BELOW_THRESHOLD' });
+  const caseRef = `urn:coorre:case:wata:296:${ENDERECOS.escrow}:${a.blockchain_id}:${p.periodId}`;
+  const reasonHash = await sha256Hex(motivo);
+  const document = {
+    format: 'coorre-decision/1' as const, hostId: 'wata', decisionPoint: 'reopen-below-threshold-period' as const, case_ref: caseRef, case_id: await sha256Hex(caseRef),
+    chainId: 296, escrow: ENDERECOS.escrow, agreementId: String(a.blockchain_id), periodId: String(p.periodId), auditHash: lote.audit_hash,
+    score: String(p.score), scoreVersion: '1', verdict: 'reopen' as const, reasonHash, mandateId: ID_MANDATO.slice(2), delegate: ENDERECOS.comite, path: 'A',
+  };
+  const evidenceHash = await sha256Hex(jcs(document));
+  const data = encodeFunctionData({ abi: ABI_REOPEN, functionName: 'reopen',
+    args: [ID_MANDATO, BigInt(a.blockchain_id), BigInt(p.periodId), `0x${lote.audit_hash}` as `0x${string}`, `0x${reasonHash}` as `0x${string}`, `0x${evidenceHash}` as `0x${string}`] });
+  return ok({ to: ENDERECOS.portao, data, evidenceHash, reasonHash, document });
 }
 
 const ABI_DEPOSITO = parseAbi(['function deposit(uint256 agreementId) payable']);
@@ -149,6 +171,7 @@ const ROTAS: Rota[] = [
   { metodo: 'POST', padrao: /^\/oracle\/score-period\/preview$/, responder: (_m, ctx) => previa(ctx) },
   { metodo: 'POST', padrao: /^\/payments\/reconcile$/, responder: () => ok([]) },
   { metodo: 'POST', padrao: /^\/decisions\/call\/(\d+)\/(\d+)$/, responder: (m, ctx) => chamadaDecisao(ctx, m[1], m[2]) },
+  { metodo: 'POST', padrao: /^\/decisions\/reopen\/(\d+)\/(\d+)$/, responder: (m, ctx) => chamadaReabertura(ctx, m[1], m[2]) },
   { metodo: 'POST', padrao: /^\/payments\/deposit-call\/(\d+)$/, responder: (m, ctx) => chamadaDeposito(ctx, m[1]) },
   { metodo: 'POST', padrao: /^\/payments\/withdraw-call$/, responder: () => falha(409, 'There is nothing to withdraw for this wallet', { reason: 'nothing_to_withdraw' }) },
   { metodo: 'POST', padrao: /^\/certificates\/(\d+)\/confirm$/, responder: (m, ctx) => {
